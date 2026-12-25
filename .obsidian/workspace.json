@@ -4,17 +4,27 @@
     "type": "split",
     "children": [
       {
-        "id": "7a3c10c655b28d2a",
+        "id": "597aa63f3e70f836",
         "type": "tabs",
         "children": [
           {
-            "id": "219dbe147ec2af8a",
+            "id": "4a6d9e31776ed5c6",
             "type": "leaf",
             "state": {
-              "type": "graph",
+              "type": "empty",
               "state": {},
-              "icon": "lucide-git-fork",
-              "title": "Граф"
+              "icon": "lucide-file",
+              "title": "Нова вкладка"
+            }
+          },
+          {
+            "id": "0bdc9077a11a779e",
+            "type": "leaf",
+            "state": {
+              "type": "empty",
+              "state": {},
+              "icon": "lucide-file",
+              "title": "Нова вкладка"
             }
           }
         ]
@@ -155,7 +165,7 @@
             "state": {
               "type": "outline",
               "state": {
-                "followCursor": false,
+                "followCursor": true,
                 "showSearch": false,
                 "searchQuery": ""
               },
@@ -189,38 +199,47 @@
       "templates:Вставити шаблон": false,
       "command-palette:Відкрити меню команд": false,
       "bases:Створити нову базу": false,
-      "zk-prefixer:Створити нову унікальну нотатку": false
+      "zk-prefixer:Створити нову унікальну нотатку": false,
+      "random-note:Відкрити випадкову нотатку": false
     }
   },
-  "active": "219dbe147ec2af8a",
+  "active": "4a6d9e31776ed5c6",
   "lastOpenFiles": [
-    "logs/dashboard-state.json",
-    "checkpoints/checkpoint_latest.md",
-    "checkpoints/checkpoint_latest.md.tmp.14332.93f721fe390a",
-    "checkpoints/checkpoint-20261225-downmix.md",
-    "checkpoints/checkpoint-20261225-downmix.md.tmp.14332.6920daf47a25",
-    "downmix_51_20/src/__pycache__/downmix_dsp.cpython-315.pyc",
-    "downmix_51_20/tests/test_downmix.py.tmp.14332.dc6e4c702124",
-    "downmix_51_20/tests/__pycache__/test_downmix.cpython-315-pytest-9.2.0.pyc",
-    "downmix_51_20/tests/test_downmix.py",
-    "downmix_51_20/tests/test_downmix.py.tmp.14332.5134bd1cc19f",
-    "downmix_51_20/src/downmix_dsp.py.tmp.14332.2275a489704e",
-    "logs/claude_stream.log",
-    "downmix_51_20/src/downmix_dsp.py.tmp.14332.c9ffe40082b1",
-    "logs/phase0_checkpoint.md",
-    "docs/architecture/handoff-contract.md",
-    "docs/architecture/routing-matrix.md",
-    "docs/board.md",
-    "2026-12-25.md",
-    "CLAUDE.md",
-    "План розробки TV Audio Conform Suite.md",
-    "202612252011.md",
-    "202612252010.md",
-    "Без назви 1.md",
-    "Без назви.md",
-    "logs/phase0_checkpoint_20261225_100741.md",
-    "GEMINI.md",
-    "AGENTS.md",
-    "obsidian_moc_tv_audio_conform_suite.md"
+    "worktrees/ui-conform/dist/ffprobe.exe",
+    "worktrees/ui-downmix/dist/ffprobe.exe",
+    "worktrees/ui-conform/dist/ffmpeg.exe",
+    "worktrees/ui-downmix/dist/ffmpeg.exe",
+    "worktrees/ui-conform/build/conform_ui/EXE-00.toc",
+    "worktrees/ui-downmix/build/downmix_ui/EXE-00.toc",
+    "worktrees/ui-downmix/dist/downmix_ui.exe",
+    "worktrees/ui-conform/dist/conform_ui.exe",
+    "worktrees/ui-conform/build/conform_ui/PKG-00.toc",
+    "worktrees/ui-downmix/build/downmix_ui/PKG-00.toc",
+    "worktrees/ui-downmix/build/downmix_ui/downmix_ui.pkg",
+    "worktrees/ui-downmix/downmix_51_20/BUILD_UI.md",
+    "worktrees/ui-conform/conform_24_25/BUILD_UI.md",
+    "worktrees/ui-conform/checkpoints/phase1_checkpoint.md",
+    "worktrees/ui-conform/checkpoints/checkpoint_latest.md",
+    "worktrees/ui-conform/checkpoints/checkpoint-20261225-downmix.md",
+    "worktrees/ui-downmix/План розробки TV Audio Conform Suite.md",
+    "worktrees/ui-downmix/obsidian_moc_tv_audio_conform_suite.md",
+    "worktrees/ui-downmix/docs/architecture/routing-matrix.md",
+    "worktrees/ui-downmix/docs/architecture/handoff-contract.md",
+    "worktrees/ui-downmix/docs/board.md",
+    "worktrees/ui-downmix/checkpoints/phase1_checkpoint.md",
+    "worktrees/ui-downmix/checkpoints/checkpoint_latest.md",
+    "worktrees/ui-downmix/checkpoints/checkpoint-20261225-downmix.md",
+    "worktrees/ui-downmix/GEMINI.md",
+    "worktrees/ui-downmix/CLAUDE.md",
+    "worktrees/ui-downmix/AGENTS.md",
+    "worktrees/ui-downmix/2026-12-25.md",
+    "worktrees/ui-conform/План розробки TV Audio Conform Suite.md",
+    "worktrees/ui-conform/obsidian_moc_tv_audio_conform_suite.md",
+    "worktrees/ui-conform/docs/architecture/routing-matrix.md",
+    "worktrees/ui-conform/docs/architecture/handoff-contract.md",
+    "worktrees/ui-conform/docs/board.md",
+    "worktrees/conform-dsp/План розробки TV Audio Conform Suite.md",
+    "worktrees/conform-dsp/obsidian_moc_tv_audio_conform_suite.md",
+    "worktrees/conform-dsp/docs/architecture/routing-matrix.md"
   ]
 }

@@ -19,3 +19,5 @@ conform_24_25/bin/ffprobe.exe
 
 .obsidian/graph.json
 graphify-out/
+
+worktrees/

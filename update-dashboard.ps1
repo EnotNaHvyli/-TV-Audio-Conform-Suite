@@ -113,6 +113,22 @@ $html = @"
       </table>
     </section>
     <section class="card">
+      <h2>Git & Live Logs</h2>
+      <table>
+        <tr><th>HEAD</th><td><code>$(git rev-parse --short HEAD)</code></td></tr>
+      </table>
+      <h3>Dirty Files</h3>
+      <pre style="font-size: 11px; color: #e74c3c; margin-top: 5px;">$(git status -s | Out-String)</pre>
+      <h3>Останні події (logs/agents-live.jsonl)</h3>
+      <pre style="font-size: 11px; color: #b7c0cc; margin-top: 5px; max-height: 150px; overflow: auto;">$(
+        if (Test-Path "logs/agents-live.jsonl") {
+            Get-Content "logs/agents-live.jsonl" -Tail 20
+        } else {
+            "Подій ще немає — підключіть хук"
+        }
+      )</pre>
+    </section>
+    <section class="card">
       <h2>Середовище та файли</h2>
       <table>
         <tr><td>defaultMode</td><td><code>$defaultMode</code></td></tr>

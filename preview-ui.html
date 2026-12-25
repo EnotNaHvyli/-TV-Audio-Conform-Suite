@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Plugin Preview</title>
+    <style>
+        :root {
+            --chassis: #141619;
+            --module: #1C1F24;
+            --border: #2A2F37;
+            --accent-off: #555;
+            --accent-on: #00bcd4;
+            --text: #e0e0e0;
+            --meter-peak: #2ecc71;
+            --meter-gr: #f1c40f;
+        }
+        body { margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; background: #000; }
+        #chassis {
+            width: 720px; height: 420px; background: var(--chassis);
+            border: 1px solid var(--border); display: flex; padding: 20px; gap: 20px; color: var(--text); font-family: monospace;
+        }
+        .module { background: var(--module); border: 1px solid var(--border); padding: 15px; display: flex; flex-direction: column; align-items: center; }
+        .knob-container { width: 100px; text-align: center; }
+        .knob { width: 80px; height: 80px; border-radius: 50%; border: 2px solid var(--accent-on); margin-bottom: 10px; cursor: ns-resize; position: relative; }
+        .knob::after { content: ''; position: absolute; top: 10px; left: 39px; width: 2px; height: 30px; background: var(--accent-on); transform-origin: 50% 30px; transform: rotate(0deg); }
+        .fader-container { width: 60px; display: flex; flex-direction: column; align-items: center; }
+        .fader-track { width: 10px; height: 250px; background: #000; position: relative; }
+        .fader-thumb { width: 20px; height: 10px; background: var(--accent-on); position: absolute; left: -5px; top: 180px; cursor: ns-resize; }
+        .meter { width: 40px; height: 300px; background: #000; position: relative; display: flex; flex-direction: column-reverse; }
+        .bar { width: 100%; background: var(--meter-peak); }
+        .gr-bar { width: 100%; background: var(--meter-gr); position: absolute; top: 0; }
+    </style>
+</head>
+<body>
+    <div id="chassis">
+        <div class="module">
+            <div class="knob-container">
+                <div class="knob" id="tiltKnob"></div>
+                <label>Tilt EQ</label>
+                <div id="tiltVal">0.0 dB</div>
+            </div>
+        </div>
+        <div class="module">
+            <div class="fader-container">
+                <div class="fader-track"><div class="fader-thumb"></div></div>
+                <label style="margin-top:10px;">Output</label>
+                <div id="outVal">0.0 dB</div>
+            </div>
+        </div>
+        <div class="module">
+            <div class="meter">
+                <div class="bar" style="height: 60%;"></div>
+                <div class="gr-bar" style="height: 20%;"></div>
+            </div>
+            <label>Peak/GR</label>
+        </div>
+    </div>
+    <script>
+        // Placeholder interaction logic
+        const tiltKnob = document.getElementById('tiltKnob');
+        tiltKnob.addEventListener('mousedown', (e) => {
+            document.addEventListener('mousemove', rotate);
+            document.addEventListener('mouseup', () => document.removeEventListener('mousemove', rotate));
+        });
+        function rotate(e) { /* Logic to rotate knob and update tiltVal */ }
+    </script>
+</body>
+</html>

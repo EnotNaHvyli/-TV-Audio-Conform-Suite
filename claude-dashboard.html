@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="refresh" content="180">
+<title>TV Audio Conform Suite — Claude Code Dashboard</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #141619; color: #e6e9ef; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 24px; font-variant-numeric: tabular-nums; }
+  header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #2a2f37; padding-bottom: 12px; margin-bottom: 20px; }
+  h1 { font-size: 18px; letter-spacing: 0.4px; }
+  h2 { font-size: 13px; text-transform: uppercase; color: #9aa4b2; margin-bottom: 10px; letter-spacing: 0.8px; }
+  .meta { color: #7f8a9a; font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .card { background: #1c1f24; border: 1px solid #2a2f37; border-radius: 6px; padding: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { padding: 7px 4px; border-bottom: 1px solid #252a32; text-align: left; }
+  th { color: #7f8a9a; font-weight: normal; font-size: 11px; text-transform: uppercase; }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+  .ok { background: rgba(46, 204, 113, 0.16); color: #2ecc71; }
+  .warn { background: rgba(241, 196, 15, 0.16); color: #f1c40f; }
+  .miss { background: rgba(231, 76, 60, 0.18); color: #e74c3c; }
+  .muted { color: #7f8a9a; }
+  .note { margin-top: 10px; font-size: 12px; color: #b7c0cc; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>TV Audio Conform Suite — Claude Code Dashboard</h1>
+    <div class="meta">E:\DEV\TV Audio Conform Suite | 2026-12-25 21:08:31 | auto: 3m</div>
+  </header>
+  <div class="grid">
+    <section class="card">
+      <h2>Плагіни (6)</h2>
+      <table><tr><td><code>code-review</code></td><td><span class='badge ok'>OK</span></td></tr>
+<tr><td><code>context7</code></td><td><span class='badge ok'>OK</span></td></tr>
+<tr><td><code>code-simplifier</code></td><td><span class='badge ok'>OK</span></td></tr>
+<tr><td><code>github</code></td><td><span class='badge ok'>OK</span></td></tr>
+<tr><td><code>claude-md-management</code></td><td><span class='badge ok'>OK</span></td></tr>
+<tr><td><code>security-guidance</code></td><td><span class='badge ok'>OK</span></td></tr></table>
+    </section>
+    <section class="card">
+      <h2>Скіли (16)</h2>
+      <table><tr><td><code>anti-hallucination</code></td><td><span class='badge ok'>global</span></td></tr>
+<tr><td><code>audio-conform-dsp</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>audio-plugin-ui</code></td><td><span class='badge ok'>global</span></td></tr>
+<tr><td><code>audio-thread-guard</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>clap-review</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>claude-board</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>dsp-numeric-review</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>find-skills</code></td><td><span class='badge ok'>global</span></td></tr>
+<tr><td><code>graphify</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>handoff</code></td><td><span class='badge ok'>global</span></td></tr>
+<tr><td><code>offline-aaf</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>plugin-validation</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>reverse-engineer-anything</code></td><td><span class='badge ok'>global</span></td></tr>
+<tr><td><code>simd-dsp</code></td><td><span class='badge ok'>project</span></td></tr>
+<tr><td><code>systematic-debugging</code></td><td><span class='badge ok'>global</span></td></tr>
+<tr><td><code>verification-before-completion</code></td><td><span class='badge ok'>global</span></td></tr></table>
+    </section>
+    <section class="card">
+      <h2>Локальні агенти (.claude\agents)</h2>
+      <table>
+        <tr><th>Агент</th><th>Модель</th><th>Режим</th></tr>
+        <tr><td><code>audio-dsp-architect</code></td><td><span class='badge ok'>default</span></td><td><code>default</code></td></tr>
+<tr><td><code>audio-dsp-engineer</code></td><td><span class='badge ok'>default</span></td><td><code>default</code></td></tr>
+<tr><td><code>audio-qa-reviewer</code></td><td><span class='badge ok'>inherit</span></td><td><code>plan</code></td></tr>
+<tr><td><code>audio-qc-verifier</code></td><td><span class='badge ok'>default</span></td><td><code>default</code></td></tr>
+<tr><td><code>cpp-plugin-dev</code></td><td><span class='badge warn'>sonnet</span></td><td><code>default</code></td></tr>
+<tr><td><code>dsp-implementation-engineer</code></td><td><span class='badge ok'>default</span></td><td><code>default</code></td></tr>
+<tr><td><code>plugin-ui-dev</code></td><td><span class='badge ok'>inherit</span></td><td><code>acceptEdits</code></td></tr>
+<tr><td><code>python-aaf-offline</code></td><td><span class='badge warn'>sonnet</span></td><td><code>default</code></td></tr>
+<tr><td><code>repo-hygiene-guard</code></td><td><span class='badge ok'>default</span></td><td><code>default</code></td></tr>
+<tr><td><code>win-build-verify</code></td><td><span class='badge warn'>haiku</span></td><td><code>default</code></td></tr>
+      </table>
+    </section>
+    <section class="card">
+      <h2>Середовище та файли</h2>
+      <table>
+        <tr><td>defaultMode</td><td><code>acceptEdits</code></td></tr>
+        <tr><td>model</td><td><code>free-claude</code></td></tr>
+        <tr><td>CLAUDE.md</td><td><span class="badge ok">OK</span></td></tr>
+        <tr><td>preview-ui.html</td><td><span class="badge ok">OK</span></td></tr>
+      </table>
+      <div class="note">
+        <code>audio-qa-reviewer</code> тримай під потокобезпеку / JUCE / pluginval, а <code>code-review</code> запускай на diff перед комітом. Якщо OmniRoute впирається в ліміти, першим вимикай <code>security-guidance</code>.
+      </div>
+    </section>
+  </div>
+</body>
+</html>

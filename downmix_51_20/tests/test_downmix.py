@@ -1,7 +1,8 @@
+import os
+import sys
+
 import numpy as np
 import pytest
-import sys
-import os
 
 # Add src to path for test execution
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../src')))
@@ -42,3 +43,20 @@ def test_nan_input():
     input_signal = np.array([[1.0, np.nan, 1.0, 1.0, 1.0, 1.0]], dtype=np.float32)
     with pytest.raises(ValueError):
         downmix_51_to_20(input_signal)
+
+def test_downmix_side_surrounds():
+    # Side surrounds (Ls=1, Rs=1)
+    # L = 1 * 0.70710678118 = 0.70710678118
+    # R = 1 * 0.70710678118 = 0.70710678118
+    input_signal = np.array([[0.0, 0.0, 0.0, 0.0, 1.0, 1.0]], dtype=np.float32)
+    output = downmix_51_to_20(input_signal)
+    expected = np.array([[0.70710678, 0.70710678]], dtype=np.float32)
+    assert np.allclose(output, expected, atol=1e-6)
+
+def test_preserve_safe_export():
+    # Test high amplitude signal that exceeds 1.0, ensuring no limiter applied.
+    # L=1, R=1, C=1, Ls=1, Rs=1 -> Sums to ~2.414, should not be clipped.
+    input_signal = np.array([[1.0, 1.0, 1.0, 0.0, 1.0, 1.0]], dtype=np.float32)
+    output = downmix_51_to_20(input_signal)
+    assert output[0, 0] > 1.0
+    assert np.allclose(output, np.array([[2.41421356, 2.41421356]], dtype=np.float32), atol=1e-6)

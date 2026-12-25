@@ -4,21 +4,17 @@
     "type": "split",
     "children": [
       {
-        "id": "7c2134194207f909",
+        "id": "7a3c10c655b28d2a",
         "type": "tabs",
         "children": [
           {
-            "id": "8e1161694f58493b",
+            "id": "219dbe147ec2af8a",
             "type": "leaf",
             "state": {
-              "type": "markdown",
-              "state": {
-                "file": "План розробки TV Audio Conform Suite.md",
-                "mode": "source",
-                "source": false
-              },
-              "icon": "lucide-file",
-              "title": "План розробки TV Audio Conform Suite"
+              "type": "graph",
+              "state": {},
+              "icon": "lucide-git-fork",
+              "title": "Граф"
             }
           }
         ]
@@ -99,8 +95,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "План розробки TV Audio Conform Suite.md",
-                "collapseAll": false,
+                "collapseAll": true,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
                 "showSearch": false,
@@ -118,7 +113,6 @@
             "state": {
               "type": "outgoing-link",
               "state": {
-                "file": "План розробки TV Audio Conform Suite.md",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
@@ -161,7 +155,6 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "План розробки TV Audio Conform Suite.md",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
@@ -169,13 +162,23 @@
               "icon": "lucide-list",
               "title": "Вміст"
             }
+          },
+          {
+            "id": "23bdaf16f9df003a",
+            "type": "leaf",
+            "state": {
+              "type": "footnotes",
+              "state": {},
+              "icon": "lucide-file-signature",
+              "title": "Виноски"
+            }
           }
-        ]
+        ],
+        "currentTab": 4
       }
     ],
     "direction": "horizontal",
-    "width": 300,
-    "collapsed": true
+    "width": 300
   },
   "left-ribbon": {
     "hiddenItems": {
@@ -185,26 +188,39 @@
       "daily-notes:Сьогоднішня нотатка": false,
       "templates:Вставити шаблон": false,
       "command-palette:Відкрити меню команд": false,
-      "bases:Створити нову базу": false
+      "bases:Створити нову базу": false,
+      "zk-prefixer:Створити нову унікальну нотатку": false
     }
   },
-  "active": "67c49b35ab24d371",
+  "active": "219dbe147ec2af8a",
   "lastOpenFiles": [
+    "logs/dashboard-state.json",
+    "checkpoints/checkpoint_latest.md",
+    "checkpoints/checkpoint_latest.md.tmp.14332.93f721fe390a",
+    "checkpoints/checkpoint-20261225-downmix.md",
+    "checkpoints/checkpoint-20261225-downmix.md.tmp.14332.6920daf47a25",
+    "downmix_51_20/src/__pycache__/downmix_dsp.cpython-315.pyc",
+    "downmix_51_20/tests/test_downmix.py.tmp.14332.dc6e4c702124",
+    "downmix_51_20/tests/__pycache__/test_downmix.cpython-315-pytest-9.2.0.pyc",
+    "downmix_51_20/tests/test_downmix.py",
+    "downmix_51_20/tests/test_downmix.py.tmp.14332.5134bd1cc19f",
+    "downmix_51_20/src/downmix_dsp.py.tmp.14332.2275a489704e",
+    "logs/claude_stream.log",
+    "downmix_51_20/src/downmix_dsp.py.tmp.14332.c9ffe40082b1",
     "logs/phase0_checkpoint.md",
-    "logs/phase0_report.txt",
-    "pytest-cache-files-zn6yo9nj",
-    "logs/phase0_20261225_094859.txt",
-    "GEMINI.md",
+    "docs/architecture/handoff-contract.md",
+    "docs/architecture/routing-matrix.md",
+    "docs/board.md",
+    "2026-12-25.md",
     "CLAUDE.md",
+    "План розробки TV Audio Conform Suite.md",
+    "202612252011.md",
+    "202612252010.md",
+    "Без назви 1.md",
+    "Без назви.md",
+    "logs/phase0_checkpoint_20261225_100741.md",
+    "GEMINI.md",
     "AGENTS.md",
-    "downmix_51_20/tests",
-    "downmix_51_20/src",
-    "downmix_51_20/bin",
-    "downmix_51_20",
-    "conform_24_25/bin",
-    "conform_24_25/tests",
-    "conform_24_25/src",
-    "obsidian_moc_tv_audio_conform_suite.md",
-    "План розробки TV Audio Conform Suite.md"
+    "obsidian_moc_tv_audio_conform_suite.md"
   ]
 }

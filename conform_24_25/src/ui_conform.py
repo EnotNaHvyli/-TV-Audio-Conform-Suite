@@ -9,8 +9,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, scrolledtext, ttk
 
-from .conform_pipeline import build_conform_plan
-from .probe_audio import probe_audio
+from conform_24_25.src.conform_pipeline import build_conform_plan
+from conform_24_25.src.probe_audio import probe_audio
 
 BG = "#1e1e1e"
 SURFACE = "#252526"

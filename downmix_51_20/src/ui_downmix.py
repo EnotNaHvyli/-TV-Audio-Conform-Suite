@@ -10,7 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, scrolledtext
 
-from .downmix_dsp import downmix_51_to_20  # noqa: F401
+from downmix_51_20.src.downmix_dsp import downmix_51_to_20  # noqa: F401
 
 BG = "#1e1e1e"
 SURFACE = "#252526"

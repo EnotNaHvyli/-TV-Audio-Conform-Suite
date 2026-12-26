@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import threading
 import tkinter as tk
+from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, scrolledtext, ttk
 
 from conform_24_25.src.conform_pipeline import build_conform_plan
-from conform_24_25.src.probe_audio import probe_audio
 
 BG = "#1e1e1e"
 SURFACE = "#252526"
@@ -18,8 +19,40 @@ FG = "#e0e0e0"
 MUTED = "#9e9e9e"
 ACCENT = "#0e639c"
 BORDER = "#3a3a3c"
+WARN = "#d7ba7d"
 FONT = ("Segoe UI", 9)
 MONO = ("Consolas", 9)
+
+COMPRESSED_CODECS: frozenset[str] = frozenset({"ac3", "eac3", "truehd", "dts", "dca"})
+TABLE_ROWS: tuple[str, ...] = (
+    "Container",
+    "Codec",
+    "Channels/Layout",
+    "Sample Rate/Bitrate",
+    "BitDepth",
+    "FPS/Duration",
+    "Size",
+    "Status",
+)
+
+
+@dataclass(frozen=True)
+class MediaInfo:
+    """Normalized ffprobe summary for one UI column (Input / Ref video / Output)."""
+
+    container: str = "N/A"
+    codec: str = "N/A"
+    profile: str = ""
+    channels_layout: str = "N/A"
+    sample_rate_bitrate: str = "N/A"
+    bit_depth: str = "N/A"
+    fps_duration: str = "N/A"
+    size: str = "N/A"
+    status: str = "Not checked"
+    warning: str = ""
+    raw_codec: str = ""
+    channels: int = 0
+    sample_rate: int = 0
 
 
 def check_binaries(
@@ -49,43 +82,225 @@ def validate_inputs(
     return errors
 
 
-def _probe_video_fps(ref_video: Path, ffprobe_bin: str = "ffprobe") -> str:
+def detect_channel_layout(channel_layout: str | None, channels: int | None) -> str:
+    """Auto-detect 5.1 / 7.1 / 2.0 / 1.0 from channel_layout with channels fallback."""
+    layout = (channel_layout or "").strip().lower()
+    if "7.1" in layout:
+        return "7.1"
+    if "5.1" in layout:
+        return "5.1"
+    if layout in {"stereo", "2.0"}:
+        return "2.0"
+    if layout in {"mono", "1.0"}:
+        return "1.0"
+
+    if channels == 8:
+        return "7.1"
+    if channels == 6:
+        return "5.1"
+    if channels == 2:
+        return "2.0"
+    if channels == 1:
+        return "1.0"
+    if channels and channels > 0:
+        return f"{channels} ch"
+    return "N/A"
+
+
+def is_atmos_or_joc(codec_name: str, profile: str) -> bool:
+    """Return True if stream appears to be E-AC-3 JOC / Dolby Atmos."""
+    combined = f"{codec_name} {profile}".lower()
+    return "joc" in combined or "atmos" in combined
+
+
+def _format_size(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.2f} MB"
+
+
+def _format_bit_depth(codec_name: str, sample_fmt: str | None, raw_bits: int | None) -> str:
+    codec = codec_name.strip().lower()
+    if codec in COMPRESSED_CODECS:
+        return "N/A"
+    if codec.startswith("pcm_"):
+        if raw_bits and raw_bits > 0:
+            return f"{raw_bits}-bit"
+        fmt = (sample_fmt or "").lower()
+        if "s32" in fmt or "flt" in fmt:
+            return "32-bit"
+        if "s16" in fmt:
+            return "16-bit"
+        if "s24" in fmt:
+            return "24-bit"
+    return f"{raw_bits}-bit" if raw_bits and raw_bits > 0 else "N/A"
+
+
+def _parse_int(value: object, default: int = 0) -> int:
+    try:
+        return int(str(value).strip())
+    except (ValueError, TypeError):
+        return default
+
+
+def probe_media_info(
+    path: Path,
+    *,
+    kind: str,
+    ffprobe_bin: str = "ffprobe",
+) -> MediaInfo:
+    """Run separate ffprobe analysis for an Input audio, Ref video, or Output path."""
+    if not path.exists():
+        return MediaInfo(status="Missing / Not created")
+    size_bytes = path.stat().st_size
+    if size_bytes == 0:
+        return MediaInfo(size="0 B", status="Empty (0 bytes)")
+
     cmd = [
         ffprobe_bin,
         "-v",
         "error",
-        "-select_streams",
-        "v:0",
         "-show_entries",
-        "stream=r_frame_rate",
+        (
+            "format=format_name,duration,bit_rate:"
+            "stream=codec_type,codec_name,profile,sample_rate,channels,"
+            "channel_layout,sample_fmt,bits_per_sample,bits_per_raw_sample,"
+            "bit_rate,r_frame_rate"
+        ),
         "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        str(ref_video),
+        "json",
+        str(path),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
-        return f"error ({res.stderr.strip() or res.returncode})"
-    return res.stdout.strip() or "unknown"
+        return MediaInfo(
+            size=_format_size(size_bytes),
+            status=f"ffprobe error ({res.returncode})",
+        )
+
+    data = json.loads(res.stdout or "{}")
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    target_type = "video" if kind == "video" else "audio"
+    stream = next((s for s in streams if s.get("codec_type") == target_type), {})
+    if not stream and streams:
+        stream = streams[0]
+
+    codec = str(stream.get("codec_name") or "unknown")
+    profile = str(stream.get("profile") or "")
+    codec_display = f"{codec} ({profile})" if profile else codec
+    container = str(fmt.get("format_name") or "unknown")
+
+    duration = fmt.get("duration")
+    dur_str = f"{float(duration):.2f}s" if duration is not None else "N/A"
+    if kind == "video":
+        fps = str(stream.get("r_frame_rate") or "unknown")
+        fps_dur = f"{fps} / {dur_str}"
+        ch_layout = "N/A"
+        br = _parse_int(stream.get("bit_rate") or fmt.get("bit_rate"))
+        sr_br = f"{br // 1000} kbps" if br > 0 else "N/A"
+        bit_depth = "N/A"
+        channels = 0
+        sr = 0
+    else:
+        fps_dur = dur_str
+        channels = _parse_int(stream.get("channels"))
+        ch_layout = detect_channel_layout(stream.get("channel_layout"), channels)
+        sr = _parse_int(stream.get("sample_rate"))
+        br = _parse_int(stream.get("bit_rate") or fmt.get("bit_rate"))
+        sr_part = f"{sr} Hz" if sr > 0 else "N/A"
+        br_part = f"{br // 1000} kbps" if br > 0 else "N/A"
+        sr_br = f"{sr_part} / {br_part}"
+        raw_bits = _parse_int(
+            stream.get("bits_per_raw_sample") or stream.get("bits_per_sample")
+        )
+        bit_depth = _format_bit_depth(codec, stream.get("sample_fmt"), raw_bits)
+
+    warning = ""
+    if is_atmos_or_joc(codec, profile):
+        warning = "E-AC-3 JOC / Atmos detected: bed downmix only (object metadata lost)"
+
+    return MediaInfo(
+        container=container,
+        codec=codec_display,
+        profile=profile,
+        channels_layout=ch_layout,
+        sample_rate_bitrate=sr_br,
+        bit_depth=bit_depth,
+        fps_duration=fps_dur,
+        size=_format_size(size_bytes),
+        status="WARN (Atmos/JOC)" if warning else "OK",
+        warning=warning,
+        raw_codec=codec.lower(),
+        channels=channels,
+        sample_rate=sr,
+    )
 
 
-def _measure_lufs(audio_path: Path, ffmpeg_bin: str = "ffmpeg") -> str:
-    cmd = [
+def build_conform_ffmpeg_cmd(
+    input_path: Path,
+    output_path: Path,
+    codec_name: str,
+    *,
+    source_fps: str = "24",
+    ffmpeg_bin: str = "ffmpeg",
+) -> list[str]:
+    """Build ffmpeg command for 24->25 fps varispeed conform (soxr) to 48 kHz/24-bit BWF."""
+    norm_codec = codec_name.strip().lower()
+    src_rate = 50050 if source_fps in {"24", "24/1"} else 50000
+    if norm_codec in COMPRESSED_CODECS:
+        # Decode AC-3/E-AC-3/TrueHD/DTS to 48 kHz / 32-bit float before soxr conform.
+        afilter = (
+            f"aformat=sample_fmts=flt:sample_rates=48000,"
+            f"asetrate={src_rate},"
+            "aresample=48000:resampler=soxr:precision=28"
+        )
+    else:
+        afilter = f"asetrate={src_rate},aresample=48000:resampler=soxr:precision=28"
+
+    return [
         ffmpeg_bin,
-        "-nostats",
+        "-y",
         "-i",
-        str(audio_path),
-        "-filter_complex",
-        "ebur128=framelog=verbose",
-        "-f",
-        "null",
-        "-",
+        str(input_path),
+        "-vn",
+        "-af",
+        afilter,
+        "-c:a",
+        "pcm_s24le",
+        "-ar",
+        "48000",
+        "-write_bext",
+        "1",
+        str(output_path),
     ]
+
+
+def run_conform_ffmpeg(
+    input_path: Path,
+    output_path: Path,
+    codec_name: str,
+    *,
+    source_fps: str = "24",
+    ffmpeg_bin: str = "ffmpeg",
+) -> tuple[bool, str]:
+    """Create parent dir, run ffmpeg conform, verify non-zero output, return full stderr on error."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = build_conform_ffmpeg_cmd(
+        input_path,
+        output_path,
+        codec_name,
+        source_fps=source_fps,
+        ffmpeg_bin=ffmpeg_bin,
+    )
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    for line in reversed(res.stderr.splitlines()):
-        stripped = line.strip()
-        if stripped.startswith("I:") and "LUFS" in stripped:
-            return stripped
-    return "unavailable"
+    if res.returncode != 0:
+        return False, f"ffmpeg exited with code {res.returncode}\n{res.stderr}"
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        return False, f"Output file missing or empty: {output_path}\n{res.stderr}"
+    return True, f"Conform completed: {output_path} ({_format_size(output_path.stat().st_size)})"
 
 
 def format_analysis_report(
@@ -116,7 +331,7 @@ class ConformApp(tk.Tk):
         super().__init__()
         self.title("Conform 24 -> 25 fps (48 kHz / 24-bit BWF)")
         self.configure(bg=BG)
-        self.geometry("640x430")
+        self.geometry("780x590")
         self.resizable(False, False)
 
         self.input_var = tk.StringVar()
@@ -124,10 +339,31 @@ class ConformApp(tk.Tk):
         self.ref_video_var = tk.StringVar()
         self.mode_var = tk.StringVar(value="soxr")
 
+        self._build_styles()
         self._build_ui()
 
+    def _build_styles(self) -> None:
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(
+            "Dark.Treeview",
+            background=SURFACE,
+            foreground=FG,
+            fieldbackground=SURFACE,
+            rowheight=22,
+            borderwidth=0,
+            font=MONO,
+        )
+        style.configure(
+            "Dark.Treeview.Heading",
+            background=BORDER,
+            foreground=FG,
+            font=FONT,
+            relief=tk.FLAT,
+        )
+
     def _build_ui(self) -> None:
-        pad = {"padx": 10, "pady": 5}
+        pad = {"padx": 10, "pady": 4}
         frame = tk.Frame(self, bg=BG)
         frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=8)
 
@@ -180,12 +416,33 @@ class ConformApp(tk.Tk):
         )
         self.run_btn.pack(side=tk.LEFT)
 
+        tk.Label(frame, text="Media Probe (Input | Ref video | Output):", bg=BG, fg=MUTED, font=FONT).grid(
+            row=5, column=0, columnspan=3, sticky="w", padx=10, pady=(4, 0)
+        )
+        self.probe_table = ttk.Treeview(
+            frame,
+            columns=("field", "input", "ref", "output"),
+            show="headings",
+            height=8,
+            style="Dark.Treeview",
+        )
+        self.probe_table.heading("field", text="Field")
+        self.probe_table.heading("input", text="Input")
+        self.probe_table.heading("ref", text="Ref video")
+        self.probe_table.heading("output", text="Output")
+        self.probe_table.column("field", width=150, anchor="w")
+        self.probe_table.column("input", width=195, anchor="w")
+        self.probe_table.column("ref", width=195, anchor="w")
+        self.probe_table.column("output", width=195, anchor="w")
+        self.probe_table.grid(row=6, column=0, columnspan=3, sticky="ew", padx=10, pady=4)
+        self._update_table(MediaInfo(), MediaInfo(), MediaInfo())
+
         tk.Label(frame, text="Log:", bg=BG, fg=MUTED, font=FONT).grid(
-            row=5, column=0, sticky="w", padx=10, pady=(6, 0)
+            row=7, column=0, sticky="w", padx=10, pady=(4, 0)
         )
         self.log_box = scrolledtext.ScrolledText(
             frame,
-            height=12,
+            height=10,
             bg=SURFACE,
             fg=FG,
             insertbackground=FG,
@@ -193,8 +450,29 @@ class ConformApp(tk.Tk):
             font=MONO,
             state=tk.DISABLED,
         )
-        self.log_box.grid(row=6, column=0, columnspan=3, sticky="nsew", padx=10, pady=4)
+        self.log_box.grid(row=8, column=0, columnspan=3, sticky="nsew", padx=10, pady=4)
         frame.columnconfigure(1, weight=1)
+
+    def _update_table(self, inp: MediaInfo, ref: MediaInfo, out: MediaInfo) -> None:
+        rows = [
+            ("Container", inp.container, ref.container, out.container),
+            ("Codec", inp.codec, ref.codec, out.codec),
+            ("Channels/Layout", inp.channels_layout, ref.channels_layout, out.channels_layout),
+            (
+                "Sample Rate/Bitrate",
+                inp.sample_rate_bitrate,
+                ref.sample_rate_bitrate,
+                out.sample_rate_bitrate,
+            ),
+            ("BitDepth", inp.bit_depth, ref.bit_depth, out.bit_depth),
+            ("FPS/Duration", inp.fps_duration, ref.fps_duration, out.fps_duration),
+            ("Size", inp.size, ref.size, out.size),
+            ("Status", inp.status, ref.status, out.status),
+        ]
+        for item in self.probe_table.get_children():
+            self.probe_table.delete(item)
+        for row in rows:
+            self.probe_table.insert("", tk.END, values=row)
 
     def _add_path_row(
         self,
@@ -230,7 +508,10 @@ class ConformApp(tk.Tk):
     def _browse_input(self) -> None:
         path = filedialog.askopenfilename(
             title="Select input audio",
-            filetypes=[("Audio files", "*.wav *.bwf *.flac *.aiff"), ("All", "*.*")],
+            filetypes=[
+                ("Audio/Media files", "*.wav *.bwf *.flac *.aiff *.ac3 *.eac3 *.dts *.thd *.mp4 *.mkv *.mxf"),
+                ("All", "*.*"),
+            ],
         )
         if path:
             self.input_var.set(path)
@@ -291,15 +572,17 @@ class ConformApp(tk.Tk):
         try:
             in_path = Path(self.input_var.get())
             ref_path = Path(self.ref_video_var.get())
-            self._log("[INFO] Checking reference video FPS & audio metadata...")
-            fps = _probe_video_fps(ref_path)
-            probe = probe_audio(in_path)
-            lufs = _measure_lufs(in_path)
-            self._log(
-                format_analysis_report(
-                    fps, lufs, probe.sample_rate, probe.channels, probe.bwf_metadata
-                )
-            )
+            out_path = Path(self.output_var.get())
+            self._log("[INFO] Running separate ffprobe analysis for Input, Ref video, and Output...")
+            inp_info = probe_media_info(in_path, kind="audio")
+            ref_info = probe_media_info(ref_path, kind="video")
+            out_info = probe_media_info(out_path, kind="audio")
+            self.after(0, lambda: self._update_table(inp_info, ref_info, out_info))
+            if inp_info.warning:
+                self._log(f"[WARN] {inp_info.warning}")
+            if out_info.warning:
+                self._log(f"[WARN] {out_info.warning}")
+            self._log("[INFO] Analysis complete.")
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Analyze failed: {exc}")
         finally:
@@ -314,19 +597,38 @@ class ConformApp(tk.Tk):
     def _run_worker(self) -> None:
         try:
             in_path = Path(self.input_var.get())
+            ref_path = Path(self.ref_video_var.get())
             out_path = Path(self.output_var.get())
             mode = self.mode_var.get()
-            self._log(f"[INFO] Building conform plan ({mode}, 48 kHz / 24-bit BWF)...")
-            plan = build_conform_plan(
-                in_path,
-                out_path,
-                source_fps="24",
-                mode=mode,
-            )
-            self._log(f"[PLAN] DSP cmd: {' '.join(plan.dsp_cmd)}")
-            if plan.bwf_cmd:
-                self._log(f"[PLAN] BWF cmd: {' '.join(plan.bwf_cmd)}")
-            self._log("[INFO] Ready. Execute via pipeline/CLI or approve DSP execution.")
+
+            inp_info = probe_media_info(in_path, kind="audio")
+            ref_info = probe_media_info(ref_path, kind="video")
+            if inp_info.warning:
+                self._log(f"[WARN] {inp_info.warning}")
+
+            if mode == "soxr":
+                self._log(
+                    f"[INFO] Running soxr 24->25 fps conform (codec={inp_info.raw_codec}, "
+                    f"layout={inp_info.channels_layout}) -> 48 kHz / 24-bit BWF..."
+                )
+                ok, detail = run_conform_ffmpeg(in_path, out_path, inp_info.raw_codec)
+                if not ok:
+                    self._log(f"[ERROR] {detail}")
+                    return
+                self._log(f"[OK] {detail}")
+                out_info = probe_media_info(out_path, kind="audio")
+                self.after(0, lambda: self._update_table(inp_info, ref_info, out_info))
+            else:
+                self._log("[INFO] Building rubberband conform plan...")
+                plan = build_conform_plan(
+                    in_path,
+                    out_path,
+                    source_fps="24",
+                    mode=mode,
+                )
+                self._log(f"[PLAN] DSP cmd: {' '.join(plan.dsp_cmd)}")
+                if plan.bwf_cmd:
+                    self._log(f"[PLAN] BWF cmd: {' '.join(plan.bwf_cmd)}")
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Conform failed: {exc}")
         finally:

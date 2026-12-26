@@ -1,10 +1,11 @@
-"""Standalone dark GUI for downmix_51_20 (5.1 -> 2.0)."""
+"""Standalone dark GUI for downmix_51_20 (5.1/7.1 -> 2.0 Lo/Ro)."""
 
 from __future__ import annotations
 
 import json
 import shutil
 import subprocess
+import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -21,6 +22,31 @@ BORDER = "#3a3a3c"
 FONT = ("Segoe UI", 9)
 MONO = ("Consolas", 9)
 
+COMPRESSED_CODECS: frozenset[str] = frozenset({"ac3", "eac3", "truehd", "dts", "dca"})
+UVR6_DIR = Path(r"E:\UVR6\UVR6\Ultimate Vocal Remover 6")
+
+
+def _app_base_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def find_binary(name: str, base_dir: Path | None = None) -> str | None:
+    """Resolve ffmpeg/ffprobe: exe dir / bin -> PATH -> UVR6 fallback."""
+    exe_name = name if name.lower().endswith(".exe") else f"{name}.exe"
+    root = base_dir if base_dir is not None else _app_base_dir()
+    for candidate in (root / exe_name, root / "bin" / exe_name):
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which(name) or shutil.which(exe_name)
+    if found:
+        return found
+    uvr_candidate = UVR6_DIR / exe_name
+    if uvr_candidate.is_file():
+        return str(uvr_candidate)
+    return None
+
 
 def check_binaries(
     ffmpeg_bin: str = "ffmpeg",
@@ -28,8 +54,8 @@ def check_binaries(
 ) -> dict[str, str | None]:
     """Return resolved paths for required ffmpeg/ffprobe binaries."""
     return {
-        "ffmpeg": shutil.which(ffmpeg_bin),
-        "ffprobe": shutil.which(ffprobe_bin),
+        "ffmpeg": find_binary(ffmpeg_bin),
+        "ffprobe": find_binary(ffprobe_bin),
     }
 
 
@@ -49,7 +75,104 @@ def validate_inputs(
     return errors
 
 
-def _probe_video_fps(ref_video: Path, ffprobe_bin: str = "ffprobe") -> str:
+def detect_surround_layout(channel_layout: str | None, channels: int | None) -> str:
+    """Auto-detect 5.1 / 7.1 via ffprobe channel_layout with fallback to channels."""
+    layout = (channel_layout or "").strip().lower()
+    if "7.1" in layout:
+        return "7.1"
+    if "5.1" in layout:
+        return "5.1"
+    if channels == 8:
+        return "7.1"
+    if channels == 6:
+        return "5.1"
+    if channels == 2:
+        return "2.0"
+    if channels == 1:
+        return "1.0"
+    return f"{channels} ch" if channels and channels > 0 else "unknown"
+
+
+def build_pan_filter(layout: str, *, include_lfe: bool = False) -> str:
+    """Return explicit Lo/Ro ffmpeg pan filter for 5.1 -> 2.0 or 7.1 -> 2.0."""
+    lfe_gain = "0.5000*LFE+" if include_lfe else ""
+    if layout == "7.1":
+        return (
+            f"pan=stereo|"
+            f"c0=1.0*FL+0.7071*FC+{lfe_gain}0.7071*SL+0.7071*BL|"
+            f"c1=1.0*FR+0.7071*FC+{lfe_gain}0.7071*SR+0.7071*BR"
+        )
+    # Default: explicit 5.1 -> 2.0 Lo/Ro matrix (LFE off by default)
+    return (
+        f"pan=stereo|"
+        f"c0=1.0*FL+0.7071*FC+{lfe_gain}0.7071*SL|"
+        f"c1=1.0*FR+0.7071*FC+{lfe_gain}0.7071*SR"
+    )
+
+
+def build_downmix_ffmpeg_cmd(
+    input_path: Path,
+    output_path: Path,
+    *,
+    codec_name: str,
+    layout: str,
+    include_lfe: bool = False,
+    ffmpeg_bin: str = "ffmpeg",
+) -> list[str]:
+    """Decode AC-3/E-AC-3/TrueHD/DTS to 48 kHz/32-bit float before downmix; export 48 kHz/24-bit BWF."""
+    norm_codec = codec_name.strip().lower()
+    pan_filter = build_pan_filter(layout, include_lfe=include_lfe)
+    if norm_codec in COMPRESSED_CODECS:
+        afilter = f"aformat=sample_fmts=flt:sample_rates=48000,{pan_filter}"
+    else:
+        afilter = pan_filter
+
+    return [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(input_path),
+        "-vn",
+        "-af",
+        afilter,
+        "-c:a",
+        "pcm_s24le",
+        "-ar",
+        "48000",
+        "-write_bext",
+        "1",
+        str(output_path),
+    ]
+
+
+def run_downmix_ffmpeg(
+    input_path: Path,
+    output_path: Path,
+    *,
+    codec_name: str,
+    layout: str,
+    include_lfe: bool = False,
+    ffmpeg_bin: str = "ffmpeg",
+) -> tuple[bool, str]:
+    """Create parent dir, run ffmpeg downmix, and return full stderr on failure."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = build_downmix_ffmpeg_cmd(
+        input_path,
+        output_path,
+        codec_name=codec_name,
+        layout=layout,
+        include_lfe=include_lfe,
+        ffmpeg_bin=ffmpeg_bin,
+    )
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return False, f"ffmpeg exited with code {res.returncode}\n{res.stderr}"
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        return False, f"Output file missing or empty: {output_path}\n{res.stderr}"
+    return True, f"Downmix completed ({layout} -> 2.0): {output_path}"
+
+
+def _probe_video_fps(ref_video: Path, ffprobe_bin: str) -> str:
     cmd = [
         ffprobe_bin,
         "-v",
@@ -68,7 +191,7 @@ def _probe_video_fps(ref_video: Path, ffprobe_bin: str = "ffprobe") -> str:
     return res.stdout.strip() or "unknown"
 
 
-def _probe_audio_meta(audio_path: Path, ffprobe_bin: str = "ffprobe") -> dict[str, str]:
+def _probe_audio_meta(audio_path: Path, ffprobe_bin: str) -> dict[str, str]:
     cmd = [
         ffprobe_bin,
         "-v",
@@ -76,7 +199,7 @@ def _probe_audio_meta(audio_path: Path, ffprobe_bin: str = "ffprobe") -> dict[st
         "-select_streams",
         "a:0",
         "-show_entries",
-        "stream=sample_rate,channels,codec_name:format_tags",
+        "stream=sample_rate,channels,channel_layout,codec_name:format_tags",
         "-of",
         "json",
         str(audio_path),
@@ -87,9 +210,17 @@ def _probe_audio_meta(audio_path: Path, ffprobe_bin: str = "ffprobe") -> dict[st
     data = json.loads(res.stdout or "{}")
     stream = (data.get("streams") or [{}])[0]
     tags = (data.get("format") or {}).get("tags") or {}
+    channels_raw = stream.get("channels")
+    try:
+        channels_int = int(channels_raw) if channels_raw is not None else None
+    except (ValueError, TypeError):
+        channels_int = None
+    layout = detect_surround_layout(stream.get("channel_layout"), channels_int)
     meta = {
         "sample_rate": str(stream.get("sample_rate", "unknown")),
-        "channels": str(stream.get("channels", "unknown")),
+        "channels": str(channels_raw if channels_raw is not None else "unknown"),
+        "channel_layout": str(stream.get("channel_layout", "")),
+        "detected_layout": layout,
         "codec": str(stream.get("codec_name", "unknown")),
     }
     for k, v in tags.items():
@@ -97,7 +228,7 @@ def _probe_audio_meta(audio_path: Path, ffprobe_bin: str = "ffprobe") -> dict[st
     return meta
 
 
-def _measure_lufs(audio_path: Path, ffmpeg_bin: str = "ffmpeg") -> str:
+def _measure_lufs(audio_path: Path, ffmpeg_bin: str) -> str:
     cmd = [
         ffmpeg_bin,
         "-nostats",
@@ -140,7 +271,7 @@ class DownmixApp(tk.Tk):
 
     def __init__(self) -> None:
         super().__init__()
-        self.title("Downmix 5.1 -> 2.0 (Lo/Ro)")
+        self.title("Downmix 5.1 / 7.1 -> 2.0 (Lo/Ro)")
         self.configure(bg=BG)
         self.geometry("640x430")
         self.resizable(False, False)
@@ -257,8 +388,11 @@ class DownmixApp(tk.Tk):
 
     def _browse_input(self) -> None:
         path = filedialog.askopenfilename(
-            title="Select 5.1 input audio",
-            filetypes=[("Audio files", "*.wav *.bwf *.flac *.aiff"), ("All", "*.*")],
+            title="Select 5.1 / 7.1 input audio",
+            filetypes=[
+                ("Audio/Media files", "*.wav *.bwf *.flac *.aiff *.ac3 *.eac3 *.dts *.thd *.mp4 *.mkv *.mxf"),
+                ("All", "*.*"),
+            ],
         )
         if path:
             self.input_var.set(path)
@@ -294,35 +428,36 @@ class DownmixApp(tk.Tk):
         self.after(0, lambda: self.analyze_btn.configure(state=state))
         self.after(0, lambda: self.run_btn.configure(state=state))
 
-    def _check_ready(self) -> bool:
+    def _check_ready(self) -> dict[str, str] | None:
         errors = validate_inputs(
             self.input_var.get(), self.output_var.get(), self.ref_video_var.get()
         )
         if errors:
             for err in errors:
                 self._log(f"[ERROR] {err}")
-            return False
+            return None
         bins = check_binaries()
         missing = [k for k, v in bins.items() if v is None]
         if missing:
             self._log(f"[ERROR] Missing required binaries: {', '.join(missing)}")
-            return False
-        return True
+            return None
+        return {"ffmpeg": str(bins["ffmpeg"]), "ffprobe": str(bins["ffprobe"])}
 
     def _on_analyze(self) -> None:
-        if not self._check_ready():
+        bins = self._check_ready()
+        if not bins:
             return
         self._set_busy(True)
-        threading.Thread(target=self._analyze_worker, daemon=True).start()
+        threading.Thread(target=self._analyze_worker, args=(bins,), daemon=True).start()
 
-    def _analyze_worker(self) -> None:
+    def _analyze_worker(self, bins: dict[str, str]) -> None:
         try:
             in_path = Path(self.input_var.get())
             ref_path = Path(self.ref_video_var.get())
             self._log("[INFO] Checking reference video FPS & audio metadata...")
-            fps = _probe_video_fps(ref_path)
-            meta = _probe_audio_meta(in_path)
-            lufs = _measure_lufs(in_path)
+            fps = _probe_video_fps(ref_path, bins["ffprobe"])
+            meta = _probe_audio_meta(in_path, bins["ffprobe"])
+            lufs = _measure_lufs(in_path, bins["ffmpeg"])
             self._log(format_analysis_report(fps, lufs, meta))
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Analyze failed: {exc}")
@@ -330,21 +465,37 @@ class DownmixApp(tk.Tk):
             self._set_busy(False)
 
     def _on_run(self) -> None:
-        if not self._check_ready():
+        bins = self._check_ready()
+        if not bins:
             return
         self._set_busy(True)
-        threading.Thread(target=self._run_worker, daemon=True).start()
+        threading.Thread(target=self._run_worker, args=(bins,), daemon=True).start()
 
-    def _run_worker(self) -> None:
+    def _run_worker(self, bins: dict[str, str]) -> None:
         try:
-            lfe_state = "ON" if self.lfe_var.get() else "OFF"
+            in_path = Path(self.input_var.get())
+            out_path = Path(self.output_var.get())
+            include_lfe = self.lfe_var.get()
+            meta = _probe_audio_meta(in_path, bins["ffprobe"])
+            layout = meta.get("detected_layout", "5.1")
+            codec = meta.get("codec", "unknown")
+            lfe_state = "ON" if include_lfe else "OFF"
             self._log(
-                f"[INFO] Downmix 5.1 -> 2.0 ready (Lo/Ro pan, LFE={lfe_state}, "
-                "no auto-limiter)."
+                f"[INFO] Running {layout} -> 2.0 downmix (codec={codec}, LFE={lfe_state}, "
+                "48 kHz / 24-bit BWF)..."
             )
-            self._log(f"[PLAN] Input:  {self.input_var.get()}")
-            self._log(f"[PLAN] Output: {self.output_var.get()}")
-            self._log(f"[PLAN] Ref:    {self.ref_video_var.get()}")
+            ok, detail = run_downmix_ffmpeg(
+                in_path,
+                out_path,
+                codec_name=codec,
+                layout=layout,
+                include_lfe=include_lfe,
+                ffmpeg_bin=bins["ffmpeg"],
+            )
+            if not ok:
+                self._log(f"[ERROR] {detail}")
+                return
+            self._log(f"[OK] {detail}")
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Downmix failed: {exc}")
         finally:

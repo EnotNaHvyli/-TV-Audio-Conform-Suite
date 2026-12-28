@@ -12,6 +12,7 @@ from .conform_dsp import (
     build_soxr_resample_cmd,
 )
 from .probe_audio import AudioProbeResult, probe_audio
+from .probe_ref import detect_conform_plan
 
 SUPPORTED_MODES: frozenset[str] = frozenset({"soxr", "rubberband"})
 
@@ -61,6 +62,7 @@ def build_conform_plan(
     output_path: Path,
     source_fps: str,
     *,
+    ref_duration: float | None = None,
     mode: str = "soxr",
     preserve_formants: bool = False,
     probe_result: AudioProbeResult | None = None,
@@ -70,15 +72,21 @@ def build_conform_plan(
     bwfmetaedit_bin: str = "bwfmetaedit",
 ) -> ConformPlan:
     """Build a dry-run conform plan without executing DSP or metadata commands."""
-    if mode not in SUPPORTED_MODES:
-        supported = ", ".join(sorted(SUPPORTED_MODES))
-        raise ValueError(f"Unsupported mode {mode!r}; expected one of: {supported}")
-
     probe = (
         probe_result
         if probe_result is not None
         else probe_audio(input_path, ffprobe_bin=ffprobe_bin)
     )
+
+    if ref_duration is not None and probe.duration_seconds is not None:
+        plan = detect_conform_plan(source_fps, ref_duration, probe.duration_seconds)
+        mode = plan["mode"]
+        # source_fps might need updating if detect_conform_plan suggested it?
+        # The plan returns ratio, but build_conform_plan uses source_fps for build_soxr_resample_cmd/build_rubberband_cmd.
+
+    if mode not in SUPPORTED_MODES:
+        supported = ", ".join(sorted(SUPPORTED_MODES))
+        raise ValueError(f"Unsupported mode {mode!r}; expected one of: {supported}")
 
     if mode == "soxr":
         dsp_cmd = build_soxr_resample_cmd(

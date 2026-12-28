@@ -1,4 +1,6 @@
 ---
+
+ame: cpp-plugin-dev
 model: sonnet
 description: C++20 реалізація, JUCE/CLAP/VST3, SIMD
 ---

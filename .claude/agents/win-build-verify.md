@@ -1,4 +1,6 @@
 ---
+
+ame: win-build-verify
 model: haiku
 description: CMake, MSVC/clang-cl, pluginval, тести аудіо-буферів, регресії без GUI
 ---

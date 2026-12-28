@@ -3,7 +3,7 @@
 
 a = Analysis(
     ['conform_24_25/src/ui_conform.py'],
-    pathex=['.'],
+    pathex=['conform_24_25/src'],
     binaries=[],
     datas=[],
     hiddenimports=[],

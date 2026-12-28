@@ -3,7 +3,7 @@
 
 a = Analysis(
     ['downmix_51_20/src/ui_downmix.py'],
-    pathex=['.'],
+    pathex=['downmix_51_20/src'],
     binaries=[],
     datas=[],
     hiddenimports=[],

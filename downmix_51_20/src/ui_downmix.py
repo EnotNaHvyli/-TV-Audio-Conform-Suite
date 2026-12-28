@@ -118,6 +118,8 @@ def build_downmix_ffmpeg_cmd(
     layout: str,
     include_lfe: bool = False,
     ffmpeg_bin: str = "ffmpeg",
+    progress_pipe: str | None = None,
+    no_stats: bool = False,
 ) -> list[str]:
     """Decode AC-3/E-AC-3/TrueHD/DTS to 48 kHz/32-bit float before downmix; export 48 kHz/24-bit BWF."""
     norm_codec = codec_name.strip().lower()
@@ -127,7 +129,7 @@ def build_downmix_ffmpeg_cmd(
     else:
         afilter = pan_filter
 
-    return [
+    cmd = [
         ffmpeg_bin,
         "-y",
         "-i",
@@ -144,6 +146,15 @@ def build_downmix_ffmpeg_cmd(
         str(output_path),
     ]
 
+    # Progress pipe (must be last argument for ffmpeg's internal pipe mechanism)
+    if progress_pipe and no_stats:
+        cmd.insert(-1, "-nostats")
+        cmd.append("-progress")
+        cmd.append(progress_pipe)
+        cmd.append("1")  # timestamp format is not used; we'll parse from the progress pipe
+
+    return cmd
+
 
 def run_downmix_ffmpeg(
     input_path: Path,
@@ -153,8 +164,9 @@ def run_downmix_ffmpeg(
     layout: str,
     include_lfe: bool = False,
     ffmpeg_bin: str = "ffmpeg",
+    progress_pipe: str | None = None,
 ) -> tuple[bool, str]:
-    """Create parent dir, run ffmpeg downmix, and return full stderr on failure."""
+    """Create parent dir, run ffmpeg downmix with progress pipe, and return full stderr on failure."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_downmix_ffmpeg_cmd(
         input_path,
@@ -163,6 +175,8 @@ def run_downmix_ffmpeg(
         layout=layout,
         include_lfe=include_lfe,
         ffmpeg_bin=ffmpeg_bin,
+        progress_pipe=progress_pipe,
+        no_stats=True,
     )
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -173,9 +187,9 @@ def run_downmix_ffmpeg(
 
 
 def build_default_output_path(input_audio: str, output_dir: str) -> str:
-    """Return <output_dir>/<input_stem>_2.0.wav."""
+    """Return <output_dir>/<input_stem>_Stereo.wav."""
     stem = Path(input_audio).stem or "output"
-    return str(Path(output_dir) / f"{stem}_2.0.wav")
+    return str(Path(output_dir) / f"{stem}_Stereo.wav")
 
 
 def _probe_stream_summary(
@@ -349,6 +363,147 @@ def format_analysis_report(
     else:
         lines.append("Metadata            : (none)")
     return "\n".join(lines)
+
+
+
+def _probe_file_report(ffprobe_bin: str, file_path: str, label: str) -> list[str]:
+    import json
+    import subprocess
+    from pathlib import Path
+
+    if not file_path or not Path(file_path).exists():
+        return [f"--- {label} ---", "Файл: N/A"]
+
+    cmd = [
+        ffprobe_bin,
+        "-v", "error",
+        "-show_entries",
+        "format=duration,size:stream=codec_type,codec_name,channels,channel_layout,sample_rate,bits_per_sample,bits_per_raw_sample,r_frame_rate,avg_frame_rate",
+        "-of", "json",
+        file_path,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return [f"--- {label} ---", f"Файл: {Path(file_path).name}", "ffprobe: N/A"]
+
+    data = json.loads(proc.stdout)
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), {})
+
+    dur_raw = fmt.get("duration")
+    dur_str = "N/A"
+    if dur_raw is not None:
+        sec = float(dur_raw)
+        total_ms = round(sec * 1000)
+        ms = total_ms % 1000
+        total_s = total_ms // 1000
+        s = total_s % 60
+        m = (total_s // 60) % 60
+        h = total_s // 3600
+        dur_str = f"{h:02d}:{m:02d}:{s:02d}.{ms:03d} ({sec:.3f}s)"
+
+    fps_str = v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "N/A (audio)"
+    if fps_str in {"0/0", ""}:
+        fps_str = "N/A (audio)"
+
+    codec = a_stream.get("codec_name") or v_stream.get("codec_name") or "N/A"
+    ch = a_stream.get("channels", "N/A")
+    layout = a_stream.get("channel_layout") or ""
+    sr = a_stream.get("sample_rate", "N/A")
+    bd = a_stream.get("bits_per_raw_sample") or a_stream.get("bits_per_sample") or "N/A"
+    size_mb = float(fmt["size"]) / (1024 * 1024) if fmt.get("size") else 0.0
+
+    return [
+        f"--- {label} ---",
+        f"Файл:             {Path(file_path).name}",
+        f"Codec / BitDepth: {codec} / {bd}",
+        f"Канали / Layout:  {ch} ({layout})" if layout else f"Канали:           {ch}",
+        f"Sample Rate:      {sr} Hz",
+        f"FPS:              {fps_str}",
+        f"Хронометраж:      {dur_str}",
+        f"Розмір:           {size_mb:.1f} MB",
+    ]
+
+
+def _extract_dur_float(ffprobe_bin: str, file_path: str) -> float | None:
+    import json
+    import subprocess
+    from pathlib import Path
+
+    if not file_path or not Path(file_path).exists():
+        return None
+    cmd = [
+        ffprobe_bin,
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "json",
+        file_path,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    dur = (json.loads(proc.stdout).get("format") or {}).get("duration")
+    return float(dur) if dur is not None else None
+
+
+def _show_downmix_done_popup(
+    parent,
+    ffprobe_bin: str,
+    input_path: str,
+    ref_path: str,
+    output_path: str,
+) -> None:
+    import tkinter as tk
+
+    in_s = _extract_dur_float(ffprobe_bin, input_path)
+    ref_s = _extract_dur_float(ffprobe_bin, ref_path)
+    out_s = _extract_dur_float(ffprobe_bin, output_path)
+
+    delta_lines: list[str] = []
+    if out_s is not None and in_s is not None:
+        d_in = (out_s - in_s) * 1000.0
+        tag = "OK" if abs(d_in) <= 40.0 else "CHECK"
+        delta_lines.append(f"Sync Delta vs Input: {d_in:+.1f} ms [{tag}]")
+    if out_s is not None and ref_s is not None:
+        d_ref = (out_s - ref_s) * 1000.0
+        d_fr = (out_s - ref_s) * 25.0
+        tag = "OK" if abs(d_ref) <= 40.0 else "CHECK"
+        delta_lines.append(
+            f"Sync Delta vs Ref:   {d_ref:+.1f} ms ({d_fr:+.2f} fr @25) [{tag}]"
+        )
+    if not delta_lines:
+        delta_lines.append("Sync Delta (ms):     N/A")
+
+    lines = [
+        "DONE",
+        "",
+        *delta_lines,
+        "",
+        *_probe_file_report(ffprobe_bin, input_path, "Input audio"),
+        "",
+        *_probe_file_report(ffprobe_bin, ref_path, "25fps ref video"),
+        "",
+        *_probe_file_report(ffprobe_bin, output_path, "Output Stereo WAV"),
+    ]
+
+    win = tk.Toplevel(parent)
+    win.title("DONE")
+    win.geometry("620x540")
+    win.transient(parent)
+    win.grab_set()
+
+    tk.Label(win, text="DONE", font=("Segoe UI", 16, "bold")).pack(pady=(12, 6))
+
+    txt = tk.Text(win, wrap="word", font=("Consolas", 10), height=23)
+    txt.insert("1.0", "\n".join(lines))
+    txt.configure(state="disabled")
+    txt.pack(fill="both", expand=True, padx=12, pady=6)
+
+    btn = tk.Button(win, text="OK", width=14, command=win.destroy)
+    btn.pack(pady=(4, 12))
+    btn.focus_set()
 
 
 class DownmixApp(tk.Tk):
@@ -599,6 +754,7 @@ class DownmixApp(tk.Tk):
             inp["loudness"] = _measure_lufs(in_path, bins["ffmpeg"])
             self.after(0, lambda: self._update_table(inp, ref))
             self._log("[INFO] Analysis complete.")
+            self.after(0, self._notify_done_with_report)
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Analyze failed: {exc}")
         finally:
@@ -649,3 +805,23 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+    def _notify_done_with_report(self) -> None:
+        from pathlib import Path
+
+        ffprobe_bin = "ffprobe"
+        for candidate in (
+            Path("bin/ffprobe.exe"),
+            Path("dist/ffprobe.exe"),
+            Path("downmix_51_20/bin/ffprobe.exe"),
+        ):
+            if candidate.exists():
+                ffprobe_bin = str(candidate)
+                break
+        _show_downmix_done_popup(
+            self,
+            ffprobe_bin,
+            self.input_var.get().strip(),
+            self.ref_video_var.get().strip(),
+            self.output_var.get().strip(),
+        )

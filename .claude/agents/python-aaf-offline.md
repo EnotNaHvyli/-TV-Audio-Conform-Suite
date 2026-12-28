@@ -1,4 +1,6 @@
 ---
+
+ame: python-aaf-offline
 model: sonnet
 description: Офлайн AAF/таймлайн, pyaaf2/soundfile/numpy/scipy, PyInstaller
 ---

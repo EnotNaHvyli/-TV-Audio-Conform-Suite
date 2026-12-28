@@ -53,8 +53,8 @@ def detect_conform_plan(stream_fps: str | None, ref_duration: float | None, audi
                 return {"mode": "soxr", "ratio": Fraction(24000, 1001 * 25), "source": "stream_fps (23.976)"}
             if abs(fps - Fraction(24, 1)) < Fraction(5, 1000):
                 return {"mode": "soxr", "ratio": Fraction(24, 25), "source": "stream_fps (24.0)"}
-        except Exception:
-            pass
+        except (ValueError, ZeroDivisionError):
+            fps = None
 
     # 2) Duration match
     if ref_duration and audio_duration > 0:
@@ -64,14 +64,25 @@ def detect_conform_plan(stream_fps: str | None, ref_duration: float | None, audi
         if abs(observed - Fraction(24, 25)) < Fraction(3, 10000):
             return {"mode": "soxr", "ratio": Fraction(24, 25), "source": "duration_match (24.0)"}
 
-    # 3) Exact duration ratio
+    # 3) Exact duration ratio (within 0.003s tolerance for near-perfect matches)
     if ref_duration and audio_duration > 0:
         observed = Fraction(ref_duration) / Fraction(audio_duration)
-        if Fraction(3, 10000) <= abs(observed - Fraction(24, 25)) <= Fraction(2, 100):
+        if abs(observed - Fraction(24, 25)) <= Fraction(3, 10000):
+            return {"mode": "soxr", "ratio": observed, "source": "exact_duration_match"}
+
+    # 4) Rubberband for larger corrections (0.003s to 0.2s)
+    if ref_duration and audio_duration > 0:
+        observed = Fraction(ref_duration) / Fraction(audio_duration)
+        if Fraction(3, 10000) < abs(observed - Fraction(24, 25)) <= Fraction(2, 100):
             return {"mode": "rubberband", "ratio": observed, "source": "exact_duration_ratio", "delta": float(ref_duration - audio_duration * 25/24)}
 
-    # 4) Fallback
+    # 5) Fallback
     return {"mode": "soxr", "ratio": Fraction(24, 25), "source": "fallback_24"}
+
+def _check_no_reparse_components(path: Path, *, label: str) -> None:
+    current = Path(path.anchor)
+    if not current.anchor:
+        raise ProbeError(f"{label} has no filesystem root: {path}")
 
     for component in path.parts[1:]:
         current /= component

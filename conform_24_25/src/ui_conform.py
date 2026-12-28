@@ -247,10 +247,16 @@ def build_conform_ffmpeg_cmd(
     *,
     source_fps: str = "24",
     ffmpeg_bin: str = "ffmpeg",
+    progress_pipe: str | None = None,
+    no_stats: bool = False,
 ) -> list[str]:
     """Build ffmpeg command for 24->25 fps varispeed conform (soxr) to 48 kHz/24-bit BWF."""
     norm_codec = codec_name.strip().lower()
-    src_rate = 50050 if source_fps in {"24", "24/1"} else 50000
+    src_rate = (
+        50000
+        if source_fps in {"24", "24.0", "24.000", "24/1"}
+        else 50050
+    )
     if norm_codec in COMPRESSED_CODECS:
         # Decode AC-3/E-AC-3/TrueHD/DTS to 48 kHz / 32-bit float before soxr conform.
         afilter = (
@@ -261,7 +267,7 @@ def build_conform_ffmpeg_cmd(
     else:
         afilter = f"asetrate={src_rate},aresample=48000:resampler=soxr:precision=28"
 
-    return [
+    cmd = [
         ffmpeg_bin,
         "-y",
         "-i",
@@ -278,6 +284,15 @@ def build_conform_ffmpeg_cmd(
         str(output_path),
     ]
 
+    # Progress pipe (must be last argument for ffmpeg's internal pipe mechanism)
+    if progress_pipe and no_stats:
+        cmd.insert(-1, "-nostats")
+        cmd.append("-progress")
+        cmd.append(progress_pipe)
+        cmd.append("1")  # timestamp format is not used; we'll parse from the progress pipe
+
+    return cmd
+
 
 def run_conform_ffmpeg(
     input_path: Path,
@@ -287,7 +302,7 @@ def run_conform_ffmpeg(
     source_fps: str = "24",
     ffmpeg_bin: str = "ffmpeg",
 ) -> tuple[bool, str]:
-    """Create parent dir, run ffmpeg conform, verify non-zero output, return full stderr on error."""
+    """Create parent dir, run ffmpeg conform with progress pipe, verify non-zero output, return full stderr on error."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_conform_ffmpeg_cmd(
         input_path,
@@ -295,6 +310,8 @@ def run_conform_ffmpeg(
         codec_name,
         source_fps=source_fps,
         ffmpeg_bin=ffmpeg_bin,
+        progress_pipe="pipe:1",
+        no_stats=True,
     )
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -461,15 +478,15 @@ class ConformApp(tk.Tk):
             try:
                 _, dur_str = ref.fps_duration.split(" / ")
                 ref_duration = float(dur_str.replace("s", ""))
-            except Exception:
-                pass
+            except (ValueError, AttributeError):
+                ref_duration = 0.0
 
         audio_duration = 0.0
         try:
              _, dur_str = inp.fps_duration.split(" / ")
              audio_duration = float(dur_str.replace("s", ""))
-        except Exception:
-             pass
+        except (ValueError, AttributeError):
+            audio_duration = 0.0
 
         plan = detect_conform_plan(None, ref_duration, audio_duration)
         conform_target = f"{plan['mode']} (ratio {float(plan['ratio']):.6f}, src: {plan['source']})"
@@ -538,10 +555,16 @@ class ConformApp(tk.Tk):
             self.input_var.set(path)
 
     def _browse_output(self) -> None:
-        path = filedialog.asksaveasfilename(
-            title="Select output WAV path",
-            defaultextension=".wav",
-            filetypes=[("WAV files", "*.wav"), ("All", "*.*")],
+        _selected_dir = filedialog.askdirectory(
+            title="Select output folder for 25fps WAV",
+        )
+        path = (
+            str(
+                Path(_selected_dir)
+                / f"{Path(self.input_var.get().strip()).stem or 'output'}_25fps.wav"
+            )
+            if _selected_dir
+            else ""
         )
         if path:
             self.output_var.set(path)
@@ -633,9 +656,22 @@ class ConformApp(tk.Tk):
                 try:
                     _, dur_str = ref_info.fps_duration.split(" / ")
                     ref_duration = float(dur_str.replace("s", ""))
-                except Exception:
-                    pass
+                except (ValueError, AttributeError):
+                    ref_duration = 0.0
 
+            audio_dur = 0.0
+            if inp_info.fps_duration != "N/A":
+                try:
+                    _, _adur_str = inp_info.fps_duration.split(" / ")
+                    audio_dur = float(_adur_str.replace("s", ""))
+                except (ValueError, AttributeError):
+                    audio_dur = 0.0
+            detected_plan = detect_conform_plan(None, ref_duration, audio_dur)
+            detected_src_fps = (
+                "24"
+                if abs(float(detected_plan["ratio"]) - (24.0 / 25.0)) < 0.0004
+                else "23.976"
+            )
             if mode == "soxr":
                 self._log(
                     f"[INFO] Running soxr 24->25 fps conform (codec={inp_info.raw_codec}, "
@@ -653,7 +689,7 @@ class ConformApp(tk.Tk):
                 plan = build_conform_plan(
                     in_path,
                     out_path,
-                    source_fps="24",
+                    source_fps=detected_src_fps,
                     ref_duration=ref_duration,
                     mode=mode,
                 )

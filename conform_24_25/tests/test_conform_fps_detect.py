@@ -1,10 +1,10 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from fractions import Fraction
 from conform_24_25.src.probe_ref import detect_conform_plan
-import pytest
+
 
 def test_detect_conform_plan_stream_fps():
     # 23.976 -> 24000/1001

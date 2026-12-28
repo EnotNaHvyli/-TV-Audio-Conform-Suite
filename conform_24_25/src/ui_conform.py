@@ -12,6 +12,7 @@ from pathlib import Path
 from tkinter import filedialog, scrolledtext, ttk
 
 from conform_24_25.src.conform_pipeline import build_conform_plan
+from conform_24_25.src.probe_ref import detect_conform_plan
 
 BG = "#1e1e1e"
 SURFACE = "#252526"
@@ -205,7 +206,7 @@ def probe_media_info(
         channels = 0
         sr = 0
     else:
-        fps_dur = dur_str
+        fps_dur = f"N/A (audio) / {dur_str}"
         channels = _parse_int(stream.get("channels"))
         ch_layout = detect_channel_layout(stream.get("channel_layout"), channels)
         sr = _parse_int(stream.get("sample_rate"))
@@ -331,7 +332,7 @@ class ConformApp(tk.Tk):
         super().__init__()
         self.title("Conform 24 -> 25 fps (48 kHz / 24-bit BWF)")
         self.configure(bg=BG)
-        self.geometry("780x590")
+        self.geometry("880x630")
         self.resizable(False, False)
 
         self.input_var = tk.StringVar()
@@ -423,17 +424,17 @@ class ConformApp(tk.Tk):
             frame,
             columns=("field", "input", "ref", "output"),
             show="headings",
-            height=8,
+            height=9,
             style="Dark.Treeview",
         )
         self.probe_table.heading("field", text="Field")
         self.probe_table.heading("input", text="Input")
         self.probe_table.heading("ref", text="Ref video")
         self.probe_table.heading("output", text="Output")
-        self.probe_table.column("field", width=150, anchor="w")
-        self.probe_table.column("input", width=195, anchor="w")
-        self.probe_table.column("ref", width=195, anchor="w")
-        self.probe_table.column("output", width=195, anchor="w")
+        self.probe_table.column("field", width=100, minwidth=80, anchor="w", stretch=False)
+        self.probe_table.column("input", width=250, minwidth=200, anchor="w", stretch=True)
+        self.probe_table.column("ref", width=250, minwidth=200, anchor="w", stretch=True)
+        self.probe_table.column("output", width=250, minwidth=200, anchor="w", stretch=True)
         self.probe_table.grid(row=6, column=0, columnspan=3, sticky="ew", padx=10, pady=4)
         self._update_table(MediaInfo(), MediaInfo(), MediaInfo())
 
@@ -454,6 +455,25 @@ class ConformApp(tk.Tk):
         frame.columnconfigure(1, weight=1)
 
     def _update_table(self, inp: MediaInfo, ref: MediaInfo, out: MediaInfo) -> None:
+        # Detect plan
+        ref_duration = None
+        if ref.fps_duration != "N/A":
+            try:
+                _, dur_str = ref.fps_duration.split(" / ")
+                ref_duration = float(dur_str.replace("s", ""))
+            except Exception:
+                pass
+
+        audio_duration = 0.0
+        try:
+             _, dur_str = inp.fps_duration.split(" / ")
+             audio_duration = float(dur_str.replace("s", ""))
+        except Exception:
+             pass
+
+        plan = detect_conform_plan(None, ref_duration, audio_duration)
+        conform_target = f"{plan['mode']} (ratio {float(plan['ratio']):.6f}, src: {plan['source']})"
+
         rows = [
             ("Container", inp.container, ref.container, out.container),
             ("Codec", inp.codec, ref.codec, out.codec),
@@ -466,6 +486,7 @@ class ConformApp(tk.Tk):
             ),
             ("BitDepth", inp.bit_depth, ref.bit_depth, out.bit_depth),
             ("FPS/Duration", inp.fps_duration, ref.fps_duration, out.fps_duration),
+            ("Conform Target", conform_target, "25 fps master", conform_target),
             ("Size", inp.size, ref.size, out.size),
             ("Status", inp.status, ref.status, out.status),
         ]
@@ -606,6 +627,15 @@ class ConformApp(tk.Tk):
             if inp_info.warning:
                 self._log(f"[WARN] {inp_info.warning}")
 
+            # Parse ref_duration
+            ref_duration = None
+            if ref_info.fps_duration != "N/A":
+                try:
+                    _, dur_str = ref_info.fps_duration.split(" / ")
+                    ref_duration = float(dur_str.replace("s", ""))
+                except Exception:
+                    pass
+
             if mode == "soxr":
                 self._log(
                     f"[INFO] Running soxr 24->25 fps conform (codec={inp_info.raw_codec}, "
@@ -624,6 +654,7 @@ class ConformApp(tk.Tk):
                     in_path,
                     out_path,
                     source_fps="24",
+                    ref_duration=ref_duration,
                     mode=mode,
                 )
                 self._log(f"[PLAN] DSP cmd: {' '.join(plan.dsp_cmd)}")

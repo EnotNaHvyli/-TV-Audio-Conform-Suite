@@ -9,7 +9,7 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, scrolledtext
+from tkinter import filedialog, scrolledtext, ttk
 
 from downmix_51_20.src.downmix_dsp import downmix_51_to_20  # noqa: F401
 
@@ -172,6 +172,91 @@ def run_downmix_ffmpeg(
     return True, f"Downmix completed ({layout} -> 2.0): {output_path}"
 
 
+def build_default_output_path(input_audio: str, output_dir: str) -> str:
+    """Return <output_dir>/<input_stem>_2.0.wav."""
+    stem = Path(input_audio).stem or "output"
+    return str(Path(output_dir) / f"{stem}_2.0.wav")
+
+
+def _probe_stream_summary(
+    path: Path,
+    *,
+    kind: str,
+    ffprobe_bin: str,
+) -> dict[str, str]:
+    """Run separate ffprobe call for Input audio or Ref video."""
+    if not path.exists():
+        return {"status": "Missing"}
+    cmd = [
+        ffprobe_bin,
+        "-v",
+        "error",
+        "-show_entries",
+        (
+            "format=format_name,duration,bit_rate:"
+            "stream=codec_type,codec_name,profile,sample_rate,channels,"
+            "channel_layout,bits_per_sample,bits_per_raw_sample,sample_fmt,"
+            "bit_rate,r_frame_rate"
+        ),
+        "-of",
+        "json",
+        str(path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return {"status": f"ffprobe error ({res.returncode})"}
+    data = json.loads(res.stdout or "{}")
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    container = str(fmt.get("format_name") or "unknown")
+    dur = fmt.get("duration")
+    dur_str = f"{float(dur):.2f}s" if dur is not None else "N/A"
+    if kind == "video":
+        vstream = next((s for s in streams if s.get("codec_type") == "video"), {})
+        astreams = [s for s in streams if s.get("codec_type") == "audio"]
+        fps = str(vstream.get("r_frame_rate") or "unknown")
+        vbr = vstream.get("bit_rate") or fmt.get("bit_rate")
+        br_str = f"{int(vbr) // 1000} kbps" if vbr else "N/A"
+        a_info = (
+            f"{len(astreams)} ({astreams[0].get('codec_name', '?')}, {astreams[0].get('channels', '?')}ch)"
+            if astreams
+            else "none"
+        )
+        return {
+            "container": container,
+            "codec": str(vstream.get("codec_name") or "unknown"),
+            "channels": f"audio streams: {a_info}",
+            "sr_br": f"{fps} / {br_str}",
+            "bit_depth": "N/A",
+            "duration": dur_str,
+            "loudness": "N/A",
+            "status": "OK",
+        }
+    astream = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    codec = str(astream.get("codec_name") or "unknown")
+    ch_raw = astream.get("channels")
+    try:
+        ch_int = int(ch_raw) if ch_raw is not None else None
+    except (ValueError, TypeError):
+        ch_int = None
+    layout = detect_surround_layout(astream.get("channel_layout"), ch_int)
+    sr = astream.get("sample_rate")
+    br = astream.get("bit_rate") or fmt.get("bit_rate")
+    sr_br = f"{sr or 'N/A'} Hz / {int(br) // 1000} kbps" if br else f"{sr or 'N/A'} Hz"
+    raw_bits = astream.get("bits_per_raw_sample") or astream.get("bits_per_sample")
+    bit_depth = "N/A" if codec.lower() in COMPRESSED_CODECS else (f"{raw_bits}-bit" if raw_bits else "N/A")
+    return {
+        "container": container,
+        "codec": codec,
+        "channels": layout,
+        "sr_br": sr_br,
+        "bit_depth": bit_depth,
+        "duration": dur_str,
+        "loudness": "pending",
+        "status": "OK",
+    }
+
+
 def _probe_video_fps(ref_video: Path, ffprobe_bin: str) -> str:
     cmd = [
         ffprobe_bin,
@@ -273,7 +358,7 @@ class DownmixApp(tk.Tk):
         super().__init__()
         self.title("Downmix 5.1 / 7.1 -> 2.0 (Lo/Ro)")
         self.configure(bg=BG)
-        self.geometry("640x430")
+        self.geometry("760x580")
         self.resizable(False, False)
 
         self.input_var = tk.StringVar()
@@ -281,7 +366,28 @@ class DownmixApp(tk.Tk):
         self.ref_video_var = tk.StringVar()
         self.lfe_var = tk.BooleanVar(value=False)
 
+        self._build_styles()
         self._build_ui()
+
+    def _build_styles(self) -> None:
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(
+            "Dark.Treeview",
+            background=SURFACE,
+            foreground=FG,
+            fieldbackground=SURFACE,
+            rowheight=22,
+            borderwidth=0,
+            font=MONO,
+        )
+        style.configure(
+            "Dark.Treeview.Heading",
+            background=BORDER,
+            foreground=FG,
+            font=FONT,
+            relief=tk.FLAT,
+        )
 
     def _build_ui(self) -> None:
         pad = {"padx": 10, "pady": 5}
@@ -339,12 +445,31 @@ class DownmixApp(tk.Tk):
         )
         self.run_btn.pack(side=tk.LEFT)
 
+        tk.Label(frame, text="Analysis (Input audio | 25fps ref video):", bg=BG, fg=MUTED, font=FONT).grid(
+            row=5, column=0, columnspan=3, sticky="w", padx=10, pady=(6, 0)
+        )
+        self.probe_table = ttk.Treeview(
+            frame,
+            columns=("field", "input", "ref"),
+            show="headings",
+            height=8,
+            style="Dark.Treeview",
+        )
+        self.probe_table.heading("field", text="Field")
+        self.probe_table.heading("input", text="Input audio")
+        self.probe_table.heading("ref", text="25fps ref video")
+        self.probe_table.column("field", width=155, minwidth=130, anchor="w", stretch=False)
+        self.probe_table.column("input", width=275, minwidth=200, anchor="w", stretch=True)
+        self.probe_table.column("ref", width=275, minwidth=200, anchor="w", stretch=True)
+        self.probe_table.grid(row=6, column=0, columnspan=3, sticky="ew", padx=10, pady=4)
+        self._update_table({}, {})
+
         tk.Label(frame, text="Log:", bg=BG, fg=MUTED, font=FONT).grid(
-            row=5, column=0, sticky="w", padx=10, pady=(6, 0)
+            row=7, column=0, sticky="w", padx=10, pady=(6, 0)
         )
         self.log_box = scrolledtext.ScrolledText(
             frame,
-            height=12,
+            height=8,
             bg=SURFACE,
             fg=FG,
             insertbackground=FG,
@@ -352,8 +477,24 @@ class DownmixApp(tk.Tk):
             font=MONO,
             state=tk.DISABLED,
         )
-        self.log_box.grid(row=6, column=0, columnspan=3, sticky="nsew", padx=10, pady=4)
+        self.log_box.grid(row=8, column=0, columnspan=3, sticky="nsew", padx=10, pady=4)
         frame.columnconfigure(1, weight=1)
+
+    def _update_table(self, inp: dict[str, str], ref: dict[str, str]) -> None:
+        rows = [
+            ("Container", inp.get("container", "N/A"), ref.get("container", "N/A")),
+            ("Codec", inp.get("codec", "N/A"), ref.get("codec", "N/A")),
+            ("Channels/Layout", inp.get("channels", "N/A"), ref.get("channels", "N/A")),
+            ("Sample Rate/Bitrate", inp.get("sr_br", "N/A"), ref.get("sr_br", "N/A")),
+            ("BitDepth", inp.get("bit_depth", "N/A"), ref.get("bit_depth", "N/A")),
+            ("Duration", inp.get("duration", "N/A"), ref.get("duration", "N/A")),
+            ("Loudness", inp.get("loudness", "N/A"), ref.get("loudness", "N/A")),
+            ("Status", inp.get("status", "Not checked"), ref.get("status", "Not checked")),
+        ]
+        for item in self.probe_table.get_children():
+            self.probe_table.delete(item)
+        for row in rows:
+            self.probe_table.insert("", tk.END, values=row)
 
     def _add_path_row(
         self,
@@ -398,13 +539,11 @@ class DownmixApp(tk.Tk):
             self.input_var.set(path)
 
     def _browse_output(self) -> None:
-        path = filedialog.asksaveasfilename(
-            title="Select 2.0 output WAV path",
-            defaultextension=".wav",
-            filetypes=[("WAV files", "*.wav"), ("All", "*.*")],
+        out_dir = filedialog.askdirectory(
+            title="Select output folder for 2.0 WAV",
         )
-        if path:
-            self.output_var.set(path)
+        if out_dir:
+            self.output_var.set(build_default_output_path(self.input_var.get(), out_dir))
 
     def _browse_ref(self) -> None:
         path = filedialog.askopenfilename(
@@ -454,11 +593,12 @@ class DownmixApp(tk.Tk):
         try:
             in_path = Path(self.input_var.get())
             ref_path = Path(self.ref_video_var.get())
-            self._log("[INFO] Checking reference video FPS & audio metadata...")
-            fps = _probe_video_fps(ref_path, bins["ffprobe"])
-            meta = _probe_audio_meta(in_path, bins["ffprobe"])
-            lufs = _measure_lufs(in_path, bins["ffmpeg"])
-            self._log(format_analysis_report(fps, lufs, meta))
+            self._log("[INFO] Running separate ffprobe analysis for Input audio and Ref video...")
+            inp = _probe_stream_summary(in_path, kind="audio", ffprobe_bin=bins["ffprobe"])
+            ref = _probe_stream_summary(ref_path, kind="video", ffprobe_bin=bins["ffprobe"])
+            inp["loudness"] = _measure_lufs(in_path, bins["ffmpeg"])
+            self.after(0, lambda: self._update_table(inp, ref))
+            self._log("[INFO] Analysis complete.")
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Analyze failed: {exc}")
         finally:

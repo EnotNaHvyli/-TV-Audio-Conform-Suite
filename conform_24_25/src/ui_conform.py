@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import threading
 import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
-from tkinter import filedialog, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 from conform_24_25.src.conform_pipeline import build_conform_plan
 from conform_24_25.src.probe_ref import detect_conform_plan
@@ -56,15 +57,69 @@ class MediaInfo:
     sample_rate: int = 0
 
 
+_SUBPROCESS_FLAGS = (
+    getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+)
+
+
+def _app_base_dir() -> Path:
+    """Return executable directory when frozen, or project root from source."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
+
+
+def find_binary(name: str, base_dir: Path | None = None) -> str | None:
+    """Resolve ffmpeg/ffprobe without relying on _MEIxxxxxx or PATH when frozen."""
+    exe_name = name if name.lower().endswith(".exe") else f"{name}.exe"
+    if base_dir is not None:
+        candidates = (base_dir / exe_name, base_dir / "bin" / exe_name)
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        for candidate in (exe_dir / exe_name, exe_dir / "bin" / exe_name):
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+    project_root = Path(__file__).resolve().parents[2]
+    module_root = Path(__file__).resolve().parents[1]
+    for candidate in (
+        project_root / exe_name,
+        project_root / "dist" / exe_name,
+        module_root / "bin" / exe_name,
+        project_root / "bin" / exe_name,
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which(name) or shutil.which(exe_name)
+
+
 def check_binaries(
     ffmpeg_bin: str = "ffmpeg",
     ffprobe_bin: str = "ffprobe",
+    base_dir: Path | None = None,
 ) -> dict[str, str | None]:
     """Return resolved paths for required ffmpeg/ffprobe binaries."""
     return {
-        "ffmpeg": shutil.which(ffmpeg_bin),
-        "ffprobe": shutil.which(ffprobe_bin),
+        "ffmpeg": find_binary(ffmpeg_bin, base_dir=base_dir),
+        "ffprobe": find_binary(ffprobe_bin, base_dir=base_dir),
     }
+
+
+def format_missing_binaries_message(missing: list[str], expected_dir: Path | None = None) -> str:
+    """Return a clear, actionable message naming the expected folder."""
+    folder = expected_dir if expected_dir is not None else _app_base_dir()
+    names = ", ".join(f"{m}.exe" if not m.lower().endswith(".exe") else m for m in missing)
+    return (
+        f"Missing required binaries: {names}.\n"
+        f"Place them next to the executable in:\n{folder}\n"
+        f"(or in {folder / 'bin'})."
+    )
 
 
 def validate_inputs(
@@ -182,6 +237,7 @@ def probe_media_info(
         errors="replace",
         shell=False,
         check=False,
+        creationflags=_SUBPROCESS_FLAGS,
     )
     if res.returncode != 0:
         return MediaInfo(
@@ -377,6 +433,7 @@ def run_conform_ffmpeg(
         errors="replace",
         shell=False,
         check=False,
+        creationflags=_SUBPROCESS_FLAGS,
     )
     if res.returncode != 0:
         if out_path.exists():
@@ -673,36 +730,42 @@ class ConformApp(tk.Tk):
         self.after(0, lambda: self.analyze_btn.configure(state=state))
         self.after(0, lambda: self.run_btn.configure(state=state))
 
-    def _check_ready(self) -> bool:
+    def _check_ready(self) -> dict[str, str] | None:
         errors = validate_inputs(
             self.input_var.get(), self.output_var.get(), self.ref_video_var.get()
         )
         if errors:
             for err in errors:
                 self._log(f"[ERROR] {err}")
-            return False
+            return None
         bins = check_binaries()
         missing = [k for k, v in bins.items() if v is None]
         if missing:
-            self._log(f"[ERROR] Missing required binaries: {', '.join(missing)}")
-            return False
-        return True
+            msg = format_missing_binaries_message(missing)
+            self._log(f"[ERROR] {msg.replace(chr(10), ' ')}")
+            try:
+                messagebox.showerror("Missing Binaries", msg, parent=self)
+            except tk.TclError:
+                pass
+            return None
+        return {"ffmpeg": str(bins["ffmpeg"]), "ffprobe": str(bins["ffprobe"])}
 
     def _on_analyze(self) -> None:
-        if not self._check_ready():
+        bins = self._check_ready()
+        if not bins:
             return
         self._set_busy(True)
-        threading.Thread(target=self._analyze_worker, daemon=True).start()
+        threading.Thread(target=self._analyze_worker, args=(bins,), daemon=True).start()
 
-    def _analyze_worker(self) -> None:
+    def _analyze_worker(self, bins: dict[str, str]) -> None:
         try:
             in_path = Path(self.input_var.get())
             ref_path = Path(self.ref_video_var.get())
             out_path = Path(self.output_var.get())
             self._log("[INFO] Running separate ffprobe analysis for Input, Ref video, and Output...")
-            inp_info = probe_media_info(in_path, kind="audio")
-            ref_info = probe_media_info(ref_path, kind="video")
-            out_info = probe_media_info(out_path, kind="audio")
+            inp_info = probe_media_info(in_path, kind="audio", ffprobe_bin=bins["ffprobe"])
+            ref_info = probe_media_info(ref_path, kind="video", ffprobe_bin=bins["ffprobe"])
+            out_info = probe_media_info(out_path, kind="audio", ffprobe_bin=bins["ffprobe"])
             self.after(0, lambda: self._update_table(inp_info, ref_info, out_info))
             if inp_info.warning:
                 self._log(f"[WARN] {inp_info.warning}")
@@ -715,12 +778,13 @@ class ConformApp(tk.Tk):
             self._set_busy(False)
 
     def _on_run(self) -> None:
-        if not self._check_ready():
+        bins = self._check_ready()
+        if not bins:
             return
         self._set_busy(True)
-        threading.Thread(target=self._run_worker, daemon=True).start()
+        threading.Thread(target=self._run_worker, args=(bins,), daemon=True).start()
 
-    def _run_worker(self) -> None:
+    def _run_worker(self, bins: dict[str, str]) -> None:
         try:
             in_path = _normalize_path(self.input_var.get())
             ref_path = _normalize_path(self.ref_video_var.get())
@@ -735,8 +799,8 @@ class ConformApp(tk.Tk):
                     self._log(f"[ERROR] {err}")
                 return
 
-            inp_info = probe_media_info(in_path, kind="audio")
-            ref_info = probe_media_info(ref_path, kind="video")
+            inp_info = probe_media_info(in_path, kind="audio", ffprobe_bin=bins["ffprobe"])
+            ref_info = probe_media_info(ref_path, kind="video", ffprobe_bin=bins["ffprobe"])
             if inp_info.warning:
                 self._log(f"[WARN] {inp_info.warning}")
 
@@ -788,6 +852,7 @@ class ConformApp(tk.Tk):
                     out_path,
                     inp_info.raw_codec,
                     source_fps=detected_src_fps,
+                    ffmpeg_bin=bins["ffmpeg"],
                 )
                 if not ok:
                     self._log(f"[ERROR] {detail}")
@@ -795,7 +860,7 @@ class ConformApp(tk.Tk):
                     self.after(0, lambda: self._update_table(inp_info, ref_info, fail_info))
                     return
                 self._log(f"[OK] {detail}")
-                out_info = probe_media_info(out_path, kind="audio")
+                out_info = probe_media_info(out_path, kind="audio", ffprobe_bin=bins["ffprobe"])
                 self.after(0, lambda: self._update_table(inp_info, ref_info, out_info))
                 if out_path.exists() and out_path.stat().st_size > 0:
                     self.after(0, self._notify_done_with_report)
@@ -818,7 +883,15 @@ class ConformApp(tk.Tk):
 
     def _notify_done_with_report(self) -> None:
         bins = check_binaries()
-        ffprobe_bin = bins.get("ffprobe") or "ffprobe"
+        ffprobe_bin = bins.get("ffprobe")
+        if not ffprobe_bin:
+            msg = format_missing_binaries_message(["ffprobe"])
+            self._log(f"[ERROR] {msg.replace(chr(10), ' ')}")
+            try:
+                messagebox.showerror("Missing Binaries", msg, parent=self)
+            except tk.TclError:
+                pass
+            return
         _show_conform_done_popup(
             self,
             ffprobe_bin,
@@ -851,6 +924,7 @@ def _probe_file_report(ffprobe_bin: str, file_path: str, label: str) -> list[str
         encoding="utf-8",
         errors="replace",
         check=False,
+        creationflags=_SUBPROCESS_FLAGS,
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         return [f"--- {label} ---", f"Файл: {Path(file_path).name}", "(ffprobe error)"]
@@ -918,6 +992,7 @@ def _extract_dur_float(ffprobe_bin: str, file_path: str) -> float | None:
         encoding="utf-8",
         errors="replace",
         check=False,
+        creationflags=_SUBPROCESS_FLAGS,
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         return None

@@ -22,8 +22,11 @@ graphify-out/
 
 worktrees/
 TV-Audio-Conform-Suite-win64.zip
+TV-Audio-Conform-Suite-Offline-win64.zip
+TV-Audio-Conform-Suite-Setup.exe
 dist/ffmpeg.exe
 dist/ffprobe.exe
+*.zip
 release_pkg/TV-Audio-Conform-Suite-win64/bin/ffmpeg.exe
 release_pkg/TV-Audio-Conform-Suite-win64/bin/ffprobe.exe
 release_pkg/bin/ffmpeg.exe

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from downmix_51_20.src.ui_downmix import (
+    DownmixApp,
     build_downmix_ffmpeg_cmd,
     build_pan_filter,
     check_binaries,
@@ -73,3 +74,76 @@ def test_format_analysis_report_includes_fps_lufs_and_metadata() -> None:
     assert "-23.0 LUFS" in report
     assert "channels=6" in report
     assert "sample_rate=48000" in report
+
+
+def test_downmix_analyze_does_not_open_done_popup_and_run_does(tmp_path: Path) -> None:
+    assert callable(getattr(DownmixApp, "_notify_done_with_report", None))
+
+    media_dir = tmp_path / "медіа тест [ukr]"
+    media_dir.mkdir()
+    in_file = media_dir / "фільм 5.1 [ukr].wav"
+    ref_file = media_dir / "реф 25fps.mp4"
+    out_file = media_dir / "вивід 2.0 [ukr].wav"
+    in_path = str(in_file)
+    ref_path = str(ref_file)
+    out_path = str(out_file)
+
+    class _FakeVar:
+        def __init__(self, value: str) -> None:
+            self._value = value
+
+        def get(self) -> str:
+            return self._value
+
+    class _FakeBoolVar:
+        def get(self) -> bool:
+            return False
+
+    logs: list[str] = []
+    scheduled: list[object] = []
+
+    fake = object.__new__(DownmixApp)
+    fake.input_var = _FakeVar(in_path)
+    fake.ref_video_var = _FakeVar(ref_path)
+    fake.output_var = _FakeVar(out_path)
+    fake.lfe_var = _FakeBoolVar()
+    fake._log = logs.append
+    fake._set_busy = lambda _busy: None
+    fake._update_table = lambda _inp, _ref: None
+    fake.after = lambda _delay, cb: scheduled.append(cb)
+
+    with (
+        patch(
+            "downmix_51_20.src.ui_downmix._probe_stream_summary",
+            side_effect=[{"codec": "pcm_s24le"}, {"codec": "h264"}],
+        ),
+        patch("downmix_51_20.src.ui_downmix._measure_lufs", return_value="I: -23.0 LUFS"),
+        patch("downmix_51_20.src.ui_downmix._show_downmix_done_popup") as popup_mock,
+    ):
+        DownmixApp._analyze_worker(fake, {"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"})
+        assert "[INFO] Analysis complete." in logs
+        assert not any("ERROR" in line for line in logs), logs
+        assert len(scheduled) == 1
+        scheduled[0]()
+        popup_mock.assert_not_called()
+
+    logs.clear()
+    scheduled.clear()
+    out_file.write_bytes(b"RIFF" + b"\x00" * 64)
+
+    with (
+        patch(
+            "downmix_51_20.src.ui_downmix._probe_audio_meta",
+            return_value={"detected_layout": "5.1", "codec": "pcm_s24le"},
+        ),
+        patch("downmix_51_20.src.ui_downmix.run_downmix_ffmpeg", return_value=(True, "ok")),
+        patch("downmix_51_20.src.ui_downmix._show_downmix_done_popup") as popup_mock,
+    ):
+        DownmixApp._run_worker(fake, {"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"})
+        assert any(line.startswith("[OK]") for line in logs), logs
+        assert len(scheduled) == 1
+        scheduled[0]()
+        popup_mock.assert_called_once()
+        args = popup_mock.call_args.args
+        assert args[0] is fake
+        assert args[2:] == (in_path, ref_path, out_path)

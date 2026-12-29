@@ -1,33 +1,32 @@
-# Checkpoint 2026-12-28_13-33-25 — TV Audio Conform Suite
+# Checkpoint 2026-12-29_05-14-13
 
-## GIT
-- Branch: main
-- Last commit: c044044 Merge agent/ui-downmix: folder output & 2-column Analyze
+- **Project:** E:\DEV\TV Audio Conform Suite
+- **Branch:** main
+- **HEAD:** 38e51f0
+- **Status:** UNKNOWN
 
+## Git status
 ```text
-## main...origin/main [ahead 4]
- M .claude/agents/cpp-plugin-dev.md
- M .claude/agents/python-aaf-offline.md
- M .claude/agents/win-build-verify.md
- M claude-dashboard.html
- M conform_24_25/src/probe_ref.py
  M conform_24_25/src/ui_conform.py
- M conform_24_25/tests/test_conform_fps_detect.py
- M conform_ui.spec
+ D conform_24_25/tests/test_gates.py
  M dist/conform_ui.exe
  M dist/downmix_ui.exe
- M downmix_51_20/src/ui_downmix.py
- M downmix_ui.spec
-?? TASK_STATE.md
-?? TV-Audio-Conform-Suite-win64.zip
-?? _checkpoints/
-?? null
-?? release_pkg/
-?? temp_pyi_work/
+?? PROMPT_AAF_CONFORM.md
+?? _checkpoints/checkpoint_2026-12-29_02-36-21.md
+?? build-apps.bat
 ```
 
-## ACTIVE TASK
-1. Знайти й виправити причину укорочення/розсинхрону `*25fps*.wav` у `E:\PROJECT_TV\2026\HELL\movi\Мій злочин\done` відносно `MonCrime` (`01:38:30:23` = `5910.92 с` при `25 fps`, вхідний AC-3 `6157.22 с`, `6157.22 * 0.96 = 5910.93 с`; перевірити реальний `asetrate` `50000` vs `50050`, `aresample=48000` і чи не обривається декодування).
-2. Перевірити реальну роботу вікна прогресу (`0.0% -> 100.0%` через `-nostats -progress pipe:1`, включно з `Popen`/`job_runner.py`) і фінального вікна `DONE` з кнопкою `OK` та повним звітом в обох програмах (`conform_24_25/src/ui_conform.py`, `downmix_51_20/src/ui_downmix.py`).
-3. Зберегти вибір теки (`askdirectory`) з автопідстановкою `<input_stem>_25fps.wav` і `<input_stem>_Stereo.wav`.
-4. Прогнати `py -m ruff check downmix_51_20 conform_24_25`, `py -m pytest --import-mode=importlib downmix_51_20 conform_24_25`, перезібрати `dist\conform_ui.exe` і `dist\downmix_ui.exe` (`--workpath temp_pyi_work\...`) та оновити `TV-Audio-Conform-Suite-win64.zip`.
+## Git diff --stat
+```text
+ conform_24_25/src/ui_conform.py   |   5 ++
+ conform_24_25/tests/test_gates.py | 134 --------------------------------------
+ dist/conform_ui.exe               | Bin 13823806 -> 13823368 bytes
+ dist/downmix_ui.exe               | Bin 26721831 -> 26721793 bytes
+ 4 files changed, 5 insertions(+), 134 deletions(-)
+```
+
+## Відкриті помилки / задачі
+- 
+
+## Наступний крок (1 задача = 1 файл)
+- 

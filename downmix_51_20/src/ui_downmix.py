@@ -754,7 +754,6 @@ class DownmixApp(tk.Tk):
             inp["loudness"] = _measure_lufs(in_path, bins["ffmpeg"])
             self.after(0, lambda: self._update_table(inp, ref))
             self._log("[INFO] Analysis complete.")
-            self.after(0, self._notify_done_with_report)
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Analyze failed: {exc}")
         finally:
@@ -792,23 +791,14 @@ class DownmixApp(tk.Tk):
                 self._log(f"[ERROR] {detail}")
                 return
             self._log(f"[OK] {detail}")
+            if out_path.exists() and out_path.stat().st_size > 0:
+                self.after(0, self._notify_done_with_report)
         except Exception as exc:  # noqa: BLE001
             self._log(f"[ERROR] Downmix failed: {exc}")
         finally:
             self._set_busy(False)
 
-
-def main() -> None:
-    app = DownmixApp()
-    app.mainloop()
-
-
-if __name__ == "__main__":
-    main()
-
     def _notify_done_with_report(self) -> None:
-        from pathlib import Path
-
         ffprobe_bin = "ffprobe"
         for candidate in (
             Path("bin/ffprobe.exe"),
@@ -825,3 +815,12 @@ if __name__ == "__main__":
             self.ref_video_var.get().strip(),
             self.output_var.get().strip(),
         )
+
+
+def main() -> None:
+    app = DownmixApp()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

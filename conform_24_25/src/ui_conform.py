@@ -174,14 +174,28 @@ def probe_media_info(
         "json",
         str(path),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+    )
     if res.returncode != 0:
         return MediaInfo(
             size=_format_size(size_bytes),
             status=f"ffprobe error ({res.returncode})",
         )
 
-    data = json.loads(res.stdout or "{}")
+    try:
+        data = json.loads(res.stdout or "{}")
+    except json.JSONDecodeError:
+        return MediaInfo(
+            size=_format_size(size_bytes),
+            status="ffprobe error (invalid JSON)",
+        )
     fmt = data.get("format") or {}
     streams = data.get("streams") or []
     target_type = "video" if kind == "video" else "audio"
@@ -195,7 +209,13 @@ def probe_media_info(
     container = str(fmt.get("format_name") or "unknown")
 
     duration = fmt.get("duration")
-    dur_str = f"{float(duration):.2f}s" if duration is not None else "N/A"
+    if duration is not None:
+        try:
+            dur_str = f"{float(duration):.2f}s"
+        except (ValueError, TypeError):
+            dur_str = "N/A"
+    else:
+        dur_str = "N/A"
     if kind == "video":
         fps = str(stream.get("r_frame_rate") or "unknown")
         fps_dur = f"{fps} / {dur_str}"
@@ -240,6 +260,37 @@ def probe_media_info(
     )
 
 
+def _normalize_path(raw: str | Path) -> Path:
+    """Strip whitespace and resolve a filesystem path."""
+    return Path(str(raw).strip()).expanduser().resolve()
+
+
+def validate_output_path(
+    output_path: Path,
+    input_path: Path | None = None,
+    ref_video_path: Path | None = None,
+) -> list[str]:
+    """Validate output WAV path before invoking FFmpeg."""
+    errors: list[str] = []
+    out = _normalize_path(output_path)
+    if out.suffix.lower() != ".wav":
+        errors.append(f"Output path must end with .wav: {out}")
+    if input_path is not None and out == _normalize_path(input_path):
+        errors.append("Output path must not be identical to input audio path.")
+    if ref_video_path is not None and out == _normalize_path(ref_video_path):
+        errors.append("Output path must not be identical to reference video path.")
+    return errors
+
+
+def _resolve_source_rate(source_fps: str) -> int:
+    fps = source_fps.strip()
+    if fps in {"24", "24.0", "24.000", "24/1"}:
+        return 50000
+    if fps in {"23.976", "23.976023976", "24000/1001"}:
+        return 50050
+    raise ValueError(f"Unsupported source_fps for 24->25 conform: {source_fps!r}")
+
+
 def build_conform_ffmpeg_cmd(
     input_path: Path,
     output_path: Path,
@@ -251,46 +302,44 @@ def build_conform_ffmpeg_cmd(
     no_stats: bool = False,
 ) -> list[str]:
     """Build ffmpeg command for 24->25 fps varispeed conform (soxr) to 48 kHz/24-bit BWF."""
-    norm_codec = codec_name.strip().lower()
-    src_rate = (
-        50000
-        if source_fps in {"24", "24.0", "24.000", "24/1"}
-        else 50050
+    _ = codec_name
+    in_path = _normalize_path(input_path)
+    out_path = _normalize_path(output_path)
+    src_rate = _resolve_source_rate(source_fps)
+    afilter = (
+        f"aformat=sample_fmts=flt:sample_rates=48000,"
+        f"asetrate={src_rate},"
+        "aresample=48000:resampler=soxr:precision=28"
     )
-    if norm_codec in COMPRESSED_CODECS:
-        # Decode AC-3/E-AC-3/TrueHD/DTS to 48 kHz / 32-bit float before soxr conform.
-        afilter = (
-            f"aformat=sample_fmts=flt:sample_rates=48000,"
-            f"asetrate={src_rate},"
-            "aresample=48000:resampler=soxr:precision=28"
-        )
-    else:
-        afilter = f"asetrate={src_rate},aresample=48000:resampler=soxr:precision=28"
 
-    cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-i",
-        str(input_path),
-        "-vn",
-        "-af",
-        afilter,
-        "-c:a",
-        "pcm_s24le",
-        "-ar",
-        "48000",
-        "-write_bext",
-        "1",
-        str(output_path),
-    ]
+    cmd = [ffmpeg_bin, "-y"]
+    if no_stats:
+        cmd.append("-nostats")
+    if progress_pipe:
+        cmd.extend(["-progress", progress_pipe])
 
-    # Progress pipe (must be last argument for ffmpeg's internal pipe mechanism)
-    if progress_pipe and no_stats:
-        cmd.insert(-1, "-nostats")
-        cmd.append("-progress")
-        cmd.append(progress_pipe)
-        cmd.append("1")  # timestamp format is not used; we'll parse from the progress pipe
-
+    cmd.extend(
+        [
+            "-i",
+            str(in_path),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-af",
+            afilter,
+            "-c:a",
+            "pcm_s24le",
+            "-ar",
+            "48000",
+            "-f",
+            "wav",
+            "-rf64",
+            "auto",
+            "-write_bext",
+            "1",
+            str(out_path),
+        ]
+    )
     return cmd
 
 
@@ -303,22 +352,55 @@ def run_conform_ffmpeg(
     ffmpeg_bin: str = "ffmpeg",
 ) -> tuple[bool, str]:
     """Create parent dir, run ffmpeg conform with progress pipe, verify non-zero output, return full stderr on error."""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    in_path = _normalize_path(input_path)
+    out_path = _normalize_path(output_path)
+    path_errors = validate_output_path(out_path, input_path=in_path)
+    if path_errors:
+        return False, "; ".join(path_errors)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_conform_ffmpeg_cmd(
-        input_path,
-        output_path,
+        in_path,
+        out_path,
         codec_name,
         source_fps=source_fps,
         ffmpeg_bin=ffmpeg_bin,
         progress_pipe="pipe:1",
         no_stats=True,
     )
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    cmd_str = " ".join(cmd)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+    )
     if res.returncode != 0:
-        return False, f"ffmpeg exited with code {res.returncode}\n{res.stderr}"
-    if not output_path.exists() or output_path.stat().st_size == 0:
-        return False, f"Output file missing or empty: {output_path}\n{res.stderr}"
-    return True, f"Conform completed: {output_path} ({_format_size(output_path.stat().st_size)})"
+        if out_path.exists():
+            try:
+                out_path.unlink()
+            except OSError:
+                pass
+        return False, f"ffmpeg exited with code {res.returncode}\nCMD: {cmd_str}\n{res.stderr}"
+    if not out_path.exists() or out_path.stat().st_size == 0:
+        if out_path.exists():
+            try:
+                out_path.unlink()
+            except OSError:
+                pass
+        return False, f"Output file missing or empty: {out_path}\nCMD: {cmd_str}\n{res.stderr}"
+    with out_path.open("rb") as fh:
+        header = fh.read(12)
+    if len(header) < 12 or header[:4] not in {b"RIFF", b"RF64"} or header[8:12] != b"WAVE":
+        try:
+            out_path.unlink()
+        except OSError:
+            pass
+        return False, f"Invalid WAV header in output: {out_path}\nCMD: {cmd_str}\n{res.stderr}"
+    return True, f"Conform completed: {out_path} ({_format_size(out_path.stat().st_size)})"
 
 
 def format_analysis_report(
@@ -640,10 +722,18 @@ class ConformApp(tk.Tk):
 
     def _run_worker(self) -> None:
         try:
-            in_path = Path(self.input_var.get())
-            ref_path = Path(self.ref_video_var.get())
-            out_path = Path(self.output_var.get())
+            in_path = _normalize_path(self.input_var.get())
+            ref_path = _normalize_path(self.ref_video_var.get())
+            out_path = _normalize_path(self.output_var.get())
             mode = self.mode_var.get()
+
+            path_errors = validate_output_path(
+                out_path, input_path=in_path, ref_video_path=ref_path
+            )
+            if path_errors:
+                for err in path_errors:
+                    self._log(f"[ERROR] {err}")
+                return
 
             inp_info = probe_media_info(in_path, kind="audio")
             ref_info = probe_media_info(ref_path, kind="video")
@@ -667,23 +757,48 @@ class ConformApp(tk.Tk):
                 except (ValueError, AttributeError):
                     audio_dur = 0.0
             detected_plan = detect_conform_plan(None, ref_duration, audio_dur)
-            detected_src_fps = (
-                "24"
-                if abs(float(detected_plan["ratio"]) - (24.0 / 25.0)) < 0.0004
-                else "23.976"
-            )
+            ratio = float(detected_plan["ratio"])
+            if (
+                detected_plan["source"] == "fallback_24"
+                or detected_plan["mode"] == "rubberband"
+            ):
+                self._log(
+                    f"[ERROR] Unsupported/ambiguous conform plan: "
+                    f"mode={detected_plan['mode']}, source={detected_plan['source']}, ratio={ratio:.6f}"
+                )
+                fail_info = MediaInfo(status="Failed")
+                self.after(0, lambda: self._update_table(inp_info, ref_info, fail_info))
+                return
+            if abs(ratio - (24.0 / 25.0)) < 0.0004:
+                detected_src_fps = "24"
+            elif abs(ratio - (23.976 / 25.0)) < 0.0004:
+                detected_src_fps = "23.976"
+            else:
+                self._log(f"[ERROR] Unrecognized conform ratio: {ratio:.6f}")
+                fail_info = MediaInfo(status="Failed")
+                self.after(0, lambda: self._update_table(inp_info, ref_info, fail_info))
+                return
             if mode == "soxr":
                 self._log(
-                    f"[INFO] Running soxr 24->25 fps conform (codec={inp_info.raw_codec}, "
+                    f"[INFO] Running soxr {detected_src_fps}->25 fps conform (codec={inp_info.raw_codec}, "
                     f"layout={inp_info.channels_layout}) -> 48 kHz / 24-bit BWF..."
                 )
-                ok, detail = run_conform_ffmpeg(in_path, out_path, inp_info.raw_codec)
+                ok, detail = run_conform_ffmpeg(
+                    in_path,
+                    out_path,
+                    inp_info.raw_codec,
+                    source_fps=detected_src_fps,
+                )
                 if not ok:
                     self._log(f"[ERROR] {detail}")
+                    fail_info = MediaInfo(status="Failed")
+                    self.after(0, lambda: self._update_table(inp_info, ref_info, fail_info))
                     return
                 self._log(f"[OK] {detail}")
                 out_info = probe_media_info(out_path, kind="audio")
                 self.after(0, lambda: self._update_table(inp_info, ref_info, out_info))
+                if out_path.exists() and out_path.stat().st_size > 0:
+                    self.after(0, self._notify_done_with_report)
             else:
                 self._log("[INFO] Building rubberband conform plan...")
                 plan = build_conform_plan(
@@ -700,6 +815,170 @@ class ConformApp(tk.Tk):
             self._log(f"[ERROR] Conform failed: {exc}")
         finally:
             self._set_busy(False)
+
+    def _notify_done_with_report(self) -> None:
+        bins = check_binaries()
+        ffprobe_bin = bins.get("ffprobe") or "ffprobe"
+        _show_conform_done_popup(
+            self,
+            ffprobe_bin,
+            self.input_var.get().strip(),
+            self.ref_video_var.get().strip(),
+            self.output_var.get().strip(),
+        )
+
+
+def _probe_file_report(ffprobe_bin: str, file_path: str, label: str) -> list[str]:
+    import json
+    import subprocess
+
+    if not file_path or not Path(file_path).exists():
+        return [f"--- {label} ---", "Файл: (не знайдено / не вказано)"]
+    cmd = [
+        ffprobe_bin,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration,size:stream=codec_name,codec_type,sample_rate,channels,channel_layout,bits_per_sample,bits_per_raw_sample,r_frame_rate,avg_frame_rate",
+        "-of",
+        "json",
+        file_path,
+    ]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return [f"--- {label} ---", f"Файл: {Path(file_path).name}", "(ffprobe error)"]
+    data = json.loads(proc.stdout)
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), {})
+
+    dur_raw = fmt.get("duration")
+    dur_str = "N/A"
+    if dur_raw is not None:
+        sec = float(dur_raw)
+        total_ms = round(sec * 1000)
+        ms = total_ms % 1000
+        total_s = total_ms // 1000
+        s = total_s % 60
+        m = (total_s // 60) % 60
+        h = total_s // 3600
+        dur_str = f"{h:02d}:{m:02d}:{s:02d}.{ms:03d} ({sec:.3f}s)"
+
+    fps_str = v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "N/A (audio)"
+    if fps_str in {"0/0", ""}:
+        fps_str = "N/A (audio)"
+
+    codec = a_stream.get("codec_name") or v_stream.get("codec_name") or "N/A"
+    ch = a_stream.get("channels", "N/A")
+    layout = a_stream.get("channel_layout") or ""
+    sr = a_stream.get("sample_rate", "N/A")
+    bd = a_stream.get("bits_per_raw_sample") or a_stream.get("bits_per_sample") or "N/A"
+    size_mb = float(fmt["size"]) / (1024 * 1024) if fmt.get("size") else 0.0
+
+    return [
+        f"--- {label} ---",
+        f"Файл:             {Path(file_path).name}",
+        f"Codec / BitDepth: {codec} / {bd}",
+        f"Канали / Layout:  {ch} ({layout})" if layout else f"Канали:           {ch}",
+        f"Sample Rate:      {sr} Hz",
+        f"FPS:              {fps_str}",
+        f"Хронометраж:      {dur_str}",
+        f"Розмір:           {size_mb:.1f} MB",
+    ]
+
+
+def _extract_dur_float(ffprobe_bin: str, file_path: str) -> float | None:
+    import json
+    import subprocess
+
+    if not file_path or not Path(file_path).exists():
+        return None
+    cmd = [
+        ffprobe_bin,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        file_path,
+    ]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    dur = (json.loads(proc.stdout).get("format") or {}).get("duration")
+    return float(dur) if dur is not None else None
+
+
+def _show_conform_done_popup(
+    parent,
+    ffprobe_bin: str,
+    input_path: str,
+    ref_path: str,
+    output_path: str,
+) -> None:
+    in_s = _extract_dur_float(ffprobe_bin, input_path)
+    ref_s = _extract_dur_float(ffprobe_bin, ref_path)
+    out_s = _extract_dur_float(ffprobe_bin, output_path)
+
+    delta_lines: list[str] = []
+    if out_s is not None and in_s is not None:
+        d_in = (out_s - in_s) * 1000.0
+        tag = "OK" if abs(d_in) <= 40.0 else "CHECK"
+        delta_lines.append(f"Sync Delta vs Input: {d_in:+.1f} ms [{tag}]")
+    if out_s is not None and ref_s is not None:
+        d_ref = (out_s - ref_s) * 1000.0
+        d_fr = (out_s - ref_s) * 25.0
+        tag = "OK" if abs(d_ref) <= 40.0 else "CHECK"
+        delta_lines.append(
+            f"Sync Delta vs Ref:   {d_ref:+.1f} ms ({d_fr:+.2f} fr @25) [{tag}]"
+        )
+    if not delta_lines:
+        delta_lines.append("Sync Delta (ms):     N/A")
+
+    lines = [
+        "DONE",
+        "",
+        *delta_lines,
+        "",
+        *_probe_file_report(ffprobe_bin, input_path, "Input audio"),
+        "",
+        *_probe_file_report(ffprobe_bin, ref_path, "25fps ref video"),
+        "",
+        *_probe_file_report(ffprobe_bin, output_path, "Output Conform WAV"),
+    ]
+
+    win = tk.Toplevel(parent)
+    win.title("DONE")
+    win.geometry("620x540")
+    win.transient(parent)
+    win.grab_set()
+
+    tk.Label(win, text="DONE", font=("Segoe UI", 16, "bold")).pack(pady=(12, 6))
+
+    txt = tk.Text(win, wrap="word", font=("Consolas", 10), height=23)
+    txt.insert("1.0", "\n".join(lines))
+    txt.configure(state="disabled")
+    txt.pack(fill="both", expand=True, padx=12, pady=6)
+
+    btn = tk.Button(win, text="OK", width=14, command=win.destroy)
+    btn.pack(pady=(4, 12))
+    btn.focus_set()
 
 
 def main() -> None:

@@ -176,6 +176,9 @@ def probe_audio(input_path: Path, ffprobe_bin: str = "ffprobe") -> AudioProbeRes
         build_ffprobe_cmd(input_path, ffprobe_bin),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
         check=False,
     )
     if result.returncode != 0:

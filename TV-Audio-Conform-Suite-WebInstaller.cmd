@@ -37,7 +37,7 @@ try {
 
     Write-Host "[1/5] Завантаження коду з GitHub ($Branch)..." -ForegroundColor Cyan
     $encodedBranch = [Uri]::EscapeDataString($Branch)
-    $repoUrl = "https" + "://" + "https://github.com" + "/$RepoOwner/$RepoName/zip/refs/heads/$encodedBranch"
+    $repoUrl = "https" + "://" + "github.com" + "/$RepoOwner/$RepoName/zip/refs/heads/$encodedBranch"
     Invoke-WebRequest -Uri $repoUrl -OutFile $srcArchive -UseBasicParsing
     Expand-Archive -LiteralPath $srcArchive -DestinationPath $srcExtract -Force
     $repoDir = (Get-ChildItem -LiteralPath $srcExtract -Directory | Select-Object -First 1).FullName

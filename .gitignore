@@ -21,3 +21,10 @@ conform_24_25/bin/ffprobe.exe
 graphify-out/
 
 worktrees/
+TV-Audio-Conform-Suite-win64.zip
+dist/ffmpeg.exe
+dist/ffprobe.exe
+release_pkg/TV-Audio-Conform-Suite-win64/bin/ffmpeg.exe
+release_pkg/TV-Audio-Conform-Suite-win64/bin/ffprobe.exe
+release_pkg/bin/ffmpeg.exe
+release_pkg/bin/ffprobe.exe

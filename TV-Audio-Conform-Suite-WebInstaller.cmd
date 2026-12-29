@@ -12,6 +12,11 @@ function Get-NetFile([string]$Url, [string]$Out) {
     & "$env:SystemRoot\System32\curl.exe" -fL --retry 3 --retry-delay 2 -A "TVAudioInstaller" -o $Out $Url
     if ($LASTEXITCODE -ne 0) { throw "curl exit $LASTEXITCODE for $Url" }
 }
+function Extract-Zip([string]$ZipPath, [string]$DestDir) {
+    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -xf $ZipPath -C $DestDir
+    if ($LASTEXITCODE -ne 0) { throw "tar exit $LASTEXITCODE for $ZipPath" }
+}
 $ghDomain = (@("git", "hub") -join "") + ".com"
 $repoUri  = ([UriBuilder]::new("https", "codeload.$ghDomain", -1, "/EnotNaHvyli/-TV-Audio-Conform-Suite/zip/refs/heads/release/offline-v1")).Uri.AbsoluteUri
 $ffUri    = ([UriBuilder]::new("https", $ghDomain, -1, "/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip")).Uri.AbsoluteUri
@@ -28,7 +33,7 @@ try {
     New-Item -ItemType Directory -Force -Path "$w\src", "$stage\bin" | Out-Null
     Write-Host "[1/5] Завантаження коду (release/offline-v1)..." -ForegroundColor Cyan
     Get-NetFile $repoUri "$w\repo.zip"
-    Expand-Archive -LiteralPath "$w\repo.zip" -DestinationPath "$w\src" -Force
+    Extract-Zip "$w\repo.zip" "$w\src"
     $repo = (Get-ChildItem -LiteralPath "$w\src" -Directory | Select-Object -First 1).FullName
 
     Write-Host "[2/5] Перевірка Python / PyInstaller..." -ForegroundColor Cyan
@@ -49,7 +54,7 @@ try {
 
     Write-Host "[4/5] Завантаження FFmpeg / FFprobe..." -ForegroundColor Cyan
     Get-NetFile $ffUri "$w\ff.zip"
-    Expand-Archive -LiteralPath "$w\ff.zip" -DestinationPath "$w\ff" -Force
+    Extract-Zip "$w\ff.zip" "$w\ff"
     Copy-Item (Get-ChildItem "$w\ff" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).FullName "$stage\bin\ffmpeg.exe" -Force
     Copy-Item (Get-ChildItem "$w\ff" -Recurse -Filter "ffprobe.exe" | Select-Object -First 1).FullName "$stage\bin\ffprobe.exe" -Force
 

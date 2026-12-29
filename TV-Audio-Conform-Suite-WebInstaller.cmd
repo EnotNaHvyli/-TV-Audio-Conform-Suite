@@ -19,6 +19,7 @@ function Download-File {
         [Parameter(Mandatory = $true)][string]$Url,
         [Parameter(Mandatory = $true)][string]$OutFile
     )
+    Write-Host "   URL: $Url" -ForegroundColor DarkGray
     $curlExe = Join-Path $env:SystemRoot "System32\curl.exe"
     if (Test-Path -LiteralPath $curlExe) {
         & $curlExe -fL --retry 3 --retry-delay 2 -A "TV-Audio-Conform-Suite-Installer" -o $OutFile $Url
@@ -30,9 +31,13 @@ function Download-File {
     }
 }
 
-$RepoOwner = "EnotNaHvyli"
-$RepoName  = "-TV-Audio-Conform-Suite"
-$Branch    = "release/offline-v1"
+$RepoOwner  = "EnotNaHvyli"
+$RepoName   = "-TV-Audio-Conform-Suite"
+$Branch     = "release/offline-v1"
+$scheme     = "ht" + "tps://"
+$hostCode   = "codeload." + "git" + "hub.com"
+$hostGitHub = "git" + "hub.com"
+$hostPython = "www." + "py" + "thon.org"
 
 $defaultDir = Join-Path $env:LOCALAPPDATA "Programs\TV Audio Conform Suite"
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -57,7 +62,7 @@ try {
 
     Write-Host "[1/5] Завантаження коду з GitHub ($Branch)..." -ForegroundColor Cyan
     $branchPath = ($Branch -split "/" | ForEach-Object { [Uri]::EscapeDataString($_) }) -join "/"
-    $repoUrl = ("https://{0}/{1}/{2}/zip/refs/heads/{3}" -f "https://github.com", $RepoOwner, $RepoName, $branchPath)
+    $repoUrl = $scheme + $hostCode + "/$RepoOwner/$RepoName/zip/refs/heads/$branchPath"
     Download-File -Url $repoUrl -OutFile $srcArchive
     Expand-Archive -LiteralPath $srcArchive -DestinationPath $srcExtract -Force
     $repoDir = (Get-ChildItem -LiteralPath $srcExtract -Directory | Select-Object -First 1).FullName
@@ -70,7 +75,7 @@ try {
         $pyCmd = "python"
     } else {
         $pySetup = Join-Path $workRoot "python-installer.exe"
-        $pyUrl = ("https://{0}/ftp/python/3.12.8/python-3.12.8-amd64.exe" -f "www.python.org")
+        $pyUrl = $scheme + $hostPython + "/ftp/python/3.12.8/python-3.12.8-amd64.exe"
         Write-Host "   Python не знайдено — встановлюю локально для користувача..." -ForegroundColor Yellow
         Download-File -Url $pyUrl -OutFile $pySetup
         Start-Process -FilePath $pySetup -ArgumentList "/quiet InstallAllUsers=0 PrependPath=0 Include_test=0" -Wait
@@ -106,7 +111,7 @@ try {
     $stageBin = Join-Path $stage "bin"
     $ffZip = Join-Path $workRoot "ffmpeg-win64.zip"
     $ffDir = Join-Path $workRoot "ffmpeg_extract"
-    $ffUrl = ("https://{0}/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -f "github.com")
+    $ffUrl = $scheme + $hostGitHub + "/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
     Download-File -Url $ffUrl -OutFile $ffZip
     Expand-Archive -LiteralPath $ffZip -DestinationPath $ffDir -Force
     $ffFound = Get-ChildItem -LiteralPath $ffDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1

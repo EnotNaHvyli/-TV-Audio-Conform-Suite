@@ -7,8 +7,28 @@ exit /b %errorlevel%
 #>
 
 $ErrorActionPreference = "Stop"
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
 Add-Type -AssemblyName System.Windows.Forms
+
+function Download-File {
+    param(
+        [Parameter(Mandatory = $true)][string]$Url,
+        [Parameter(Mandatory = $true)][string]$OutFile
+    )
+    $curlExe = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (Test-Path -LiteralPath $curlExe) {
+        & $curlExe -fL --retry 3 --retry-delay 2 -A "TV-Audio-Conform-Suite-Installer" -o $OutFile $Url
+        if ($LASTEXITCODE -ne 0) {
+            throw "curl.exe failed with exit code $LASTEXITCODE for $Url"
+        }
+    } else {
+        Invoke-WebRequest -Uri $Url -OutFile $OutFile -Headers @{ "User-Agent" = "TV-Audio-Conform-Suite-Installer" } -UseBasicParsing
+    }
+}
 
 $RepoOwner = "EnotNaHvyli"
 $RepoName  = "-TV-Audio-Conform-Suite"
@@ -36,9 +56,9 @@ try {
     New-Item -ItemType Directory -Force -Path $workRoot, $srcExtract, (Join-Path $stage "bin") | Out-Null
 
     Write-Host "[1/5] Завантаження коду з GitHub ($Branch)..." -ForegroundColor Cyan
-    $encodedBranch = [Uri]::EscapeDataString($Branch)
-    $repoUrl = "https" + "://" + "github.com" + "/$RepoOwner/$RepoName/zip/refs/heads/$encodedBranch"
-    Invoke-WebRequest -Uri $repoUrl -OutFile $srcArchive -UseBasicParsing
+    $branchPath = ($Branch -split "/" | ForEach-Object { [Uri]::EscapeDataString($_) }) -join "/"
+    $repoUrl = ("https://{0}/{1}/{2}/zip/refs/heads/{3}" -f "https://github.com", $RepoOwner, $RepoName, $branchPath)
+    Download-File -Url $repoUrl -OutFile $srcArchive
     Expand-Archive -LiteralPath $srcArchive -DestinationPath $srcExtract -Force
     $repoDir = (Get-ChildItem -LiteralPath $srcExtract -Directory | Select-Object -First 1).FullName
 
@@ -50,9 +70,9 @@ try {
         $pyCmd = "python"
     } else {
         $pySetup = Join-Path $workRoot "python-installer.exe"
-        $pyUrl = "https" + "://" + "www.python.org" + "/ftp/python/3.12.8/python-3.12.8-amd64.exe"
+        $pyUrl = ("https://{0}/ftp/python/3.12.8/python-3.12.8-amd64.exe" -f "www.python.org")
         Write-Host "   Python не знайдено — встановлюю локально для користувача..." -ForegroundColor Yellow
-        Invoke-WebRequest -Uri $pyUrl -OutFile $pySetup -UseBasicParsing
+        Download-File -Url $pyUrl -OutFile $pySetup
         Start-Process -FilePath $pySetup -ArgumentList "/quiet InstallAllUsers=0 PrependPath=0 Include_test=0" -Wait
         $localPy = Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"
         if (-not (Test-Path -LiteralPath $localPy)) {
@@ -86,8 +106,8 @@ try {
     $stageBin = Join-Path $stage "bin"
     $ffZip = Join-Path $workRoot "ffmpeg-win64.zip"
     $ffDir = Join-Path $workRoot "ffmpeg_extract"
-    $ffUrl = "https" + "://" + "github.com" + "/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
-    Invoke-WebRequest -Uri $ffUrl -OutFile $ffZip -UseBasicParsing
+    $ffUrl = ("https://{0}/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -f "github.com")
+    Download-File -Url $ffUrl -OutFile $ffZip
     Expand-Archive -LiteralPath $ffZip -DestinationPath $ffDir -Force
     $ffFound = Get-ChildItem -LiteralPath $ffDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
     $fpFound = Get-ChildItem -LiteralPath $ffDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1

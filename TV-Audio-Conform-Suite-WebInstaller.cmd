@@ -42,7 +42,17 @@ try {
         Start-Process "$w\py.exe" -ArgumentList "/quiet InstallAllUsers=0 PrependPath=0 Include_test=0" -Wait
         Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"
     }
-    & $py -m PyInstaller --version *> $null
+    $prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    & $py -m PyInstaller --version 1>$null 2>$null
+    $pyInstallerOk = ($LASTEXITCODE -eq 0)
+} finally {
+    $ErrorActionPreference = $prevEap
+}
+if (-not $pyInstallerOk) {
+    throw "PyInstaller check failed (exit code: $LASTEXITCODE)"
+}
     if ($LASTEXITCODE -ne 0) { & $py -m pip install --user pyinstaller }
 
     Write-Host "[3/5] Збірка conform_ui.exe та downmix_ui.exe..." -ForegroundColor Cyan

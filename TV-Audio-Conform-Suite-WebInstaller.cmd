@@ -6,6 +6,17 @@ if errorlevel 1 pause
 exit /b %errorlevel%
 #>
 $ErrorActionPreference = "Stop"
+function Get-FileHash {
+    param(
+        [Parameter(Position = 0)] [string]$Path,
+        [string]$LiteralPath,
+        [string]$Algorithm = 'SHA256'
+    )
+    $target = if ($LiteralPath) { $LiteralPath } else { $Path }
+    $out = & certutil.exe -hashfile $target $Algorithm
+    $hash = ($out[1] -replace '\s', '').ToUpper()
+    [PSCustomObject]@{ Algorithm = $Algorithm; Hash = $hash; Path = $target }
+}
 Add-Type -AssemblyName System.Windows.Forms
 function Get-NetFile([string]$Url, [string]$Out) {
     Write-Host "   GET $Url" -ForegroundColor DarkGray

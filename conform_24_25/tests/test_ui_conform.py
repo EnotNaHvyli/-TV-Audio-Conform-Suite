@@ -34,7 +34,7 @@ def test_validate_inputs_passes_when_all_present() -> None:
 
 
 def test_check_binaries_reports_missing() -> None:
-    with patch("shutil.which", side_effect=lambda name: None):
+    with patch("conform_24_25.src.ui_conform.find_binary", return_value=None):
         result = check_binaries()
     assert result == {"ffmpeg": None, "ffprobe": None}
 
@@ -229,6 +229,7 @@ def test_conform_analyze_does_not_open_done_popup_and_run_does(tmp_path: Path) -
         fps_duration="N/A / 96.000s",
     )
 
+    test_bins = {"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}
     with (
         patch(
             "conform_24_25.src.ui_conform.probe_media_info",
@@ -236,7 +237,7 @@ def test_conform_analyze_does_not_open_done_popup_and_run_does(tmp_path: Path) -
         ),
         patch("conform_24_25.src.ui_conform._show_conform_done_popup") as popup_mock,
     ):
-        ConformApp._analyze_worker(fake)
+        ConformApp._analyze_worker(fake, test_bins)
         assert "[INFO] Analysis complete." in logs
         assert not any("ERROR" in line for line in logs), logs
         assert len(scheduled) == 1
@@ -259,11 +260,11 @@ def test_conform_analyze_does_not_open_done_popup_and_run_does(tmp_path: Path) -
         patch("conform_24_25.src.ui_conform.run_conform_ffmpeg", return_value=(True, "ok")),
         patch(
             "conform_24_25.src.ui_conform.check_binaries",
-            return_value={"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"},
+            return_value=test_bins,
         ),
         patch("conform_24_25.src.ui_conform._show_conform_done_popup") as popup_mock,
     ):
-        ConformApp._run_worker(fake)
+        ConformApp._run_worker(fake, test_bins)
         assert any(line.startswith("[OK]") for line in logs), logs
         assert len(scheduled) == 2
         scheduled[0]()
@@ -272,3 +273,41 @@ def test_conform_analyze_does_not_open_done_popup_and_run_does(tmp_path: Path) -
         args = popup_mock.call_args.args
         assert args[0] is fake
         assert args[2:] == (in_path, ref_path, out_path)
+
+
+def test_find_binary_frozen_prefers_exe_dir_then_bin_no_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conform_24_25.src.ui_conform import (
+        find_binary,
+        format_missing_binaries_message,
+    )
+
+    exe_dir = tmp_path / "Портативна папка [ukr]"
+    bin_dir = exe_dir / "bin"
+    bin_dir.mkdir(parents=True)
+    fake_exe = exe_dir / "conform_ui.exe"
+    fake_exe.write_bytes(b"")
+    ffmpeg_root = exe_dir / "ffmpeg.exe"
+    ffmpeg_root.write_bytes(b"")
+    ffprobe_bin = bin_dir / "ffprobe.exe"
+    ffprobe_bin.write_bytes(b"")
+
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(fake_exe))
+    with patch("shutil.which", return_value=r"C:\Windows\System32\ffmpeg.exe") as mock_which:
+        assert find_binary("ffmpeg") == str(ffmpeg_root)
+        assert find_binary("ffprobe") == str(ffprobe_bin)
+        mock_which.assert_not_called()
+
+    ffmpeg_root.unlink()
+    ffprobe_bin.unlink()
+    with patch("shutil.which", return_value=r"C:\Windows\System32\ffmpeg.exe") as mock_which:
+        assert find_binary("ffmpeg") is None
+        assert find_binary("ffprobe") is None
+        mock_which.assert_not_called()
+
+    msg = format_missing_binaries_message(["ffmpeg", "ffprobe"])
+    assert "ffmpeg.exe" in msg
+    assert "ffprobe.exe" in msg
+    assert str(exe_dir) in msg

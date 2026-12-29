@@ -9,7 +9,7 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 from downmix_51_20.src.downmix_dsp import downmix_51_to_20  # noqa: F401
 
@@ -23,40 +23,68 @@ FONT = ("Segoe UI", 9)
 MONO = ("Consolas", 9)
 
 COMPRESSED_CODECS: frozenset[str] = frozenset({"ac3", "eac3", "truehd", "dts", "dca"})
-UVR6_DIR = Path(r"E:\UVR6\UVR6\Ultimate Vocal Remover 6")
+_SUBPROCESS_FLAGS = (
+    getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+)
 
 
 def _app_base_dir() -> Path:
+    """Return executable directory when frozen, or project root from source."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
+    return Path(__file__).resolve().parents[2]
 
 
 def find_binary(name: str, base_dir: Path | None = None) -> str | None:
-    """Resolve ffmpeg/ffprobe: exe dir / bin -> PATH -> UVR6 fallback."""
+    """Resolve ffmpeg/ffprobe without relying on _MEIxxxxxx or PATH when frozen."""
     exe_name = name if name.lower().endswith(".exe") else f"{name}.exe"
-    root = base_dir if base_dir is not None else _app_base_dir()
-    for candidate in (root / exe_name, root / "bin" / exe_name):
+    if base_dir is not None:
+        for candidate in (base_dir / exe_name, base_dir / "bin" / exe_name):
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        for candidate in (exe_dir / exe_name, exe_dir / "bin" / exe_name):
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+    project_root = Path(__file__).resolve().parents[2]
+    module_root = Path(__file__).resolve().parents[1]
+    for candidate in (
+        project_root / exe_name,
+        project_root / "dist" / exe_name,
+        module_root / "bin" / exe_name,
+        project_root / "bin" / exe_name,
+    ):
         if candidate.is_file():
             return str(candidate)
-    found = shutil.which(name) or shutil.which(exe_name)
-    if found:
-        return found
-    uvr_candidate = UVR6_DIR / exe_name
-    if uvr_candidate.is_file():
-        return str(uvr_candidate)
-    return None
+    return shutil.which(name) or shutil.which(exe_name)
 
 
 def check_binaries(
     ffmpeg_bin: str = "ffmpeg",
     ffprobe_bin: str = "ffprobe",
+    base_dir: Path | None = None,
 ) -> dict[str, str | None]:
     """Return resolved paths for required ffmpeg/ffprobe binaries."""
     return {
-        "ffmpeg": find_binary(ffmpeg_bin),
-        "ffprobe": find_binary(ffprobe_bin),
+        "ffmpeg": find_binary(ffmpeg_bin, base_dir=base_dir),
+        "ffprobe": find_binary(ffprobe_bin, base_dir=base_dir),
     }
+
+
+def format_missing_binaries_message(missing: list[str], expected_dir: Path | None = None) -> str:
+    """Return a clear, actionable message naming the expected folder."""
+    folder = expected_dir if expected_dir is not None else _app_base_dir()
+    names = ", ".join(f"{m}.exe" if not m.lower().endswith(".exe") else m for m in missing)
+    return (
+        f"Missing required binaries: {names}.\n"
+        f"Place them next to the executable in:\n{folder}\n"
+        f"(or in {folder / 'bin'})."
+    )
 
 
 def validate_inputs(
@@ -178,7 +206,16 @@ def run_downmix_ffmpeg(
         progress_pipe=progress_pipe,
         no_stats=True,
     )
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
     if res.returncode != 0:
         return False, f"ffmpeg exited with code {res.returncode}\n{res.stderr}"
     if not output_path.exists() or output_path.stat().st_size == 0:
@@ -216,7 +253,16 @@ def _probe_stream_summary(
         "json",
         str(path),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
     if res.returncode != 0:
         return {"status": f"ffprobe error ({res.returncode})"}
     data = json.loads(res.stdout or "{}")
@@ -284,7 +330,16 @@ def _probe_video_fps(ref_video: Path, ffprobe_bin: str) -> str:
         "default=noprint_wrappers=1:nokey=1",
         str(ref_video),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
     if res.returncode != 0:
         return f"error ({res.stderr.strip() or res.returncode})"
     return res.stdout.strip() or "unknown"
@@ -303,7 +358,16 @@ def _probe_audio_meta(audio_path: Path, ffprobe_bin: str) -> dict[str, str]:
         "json",
         str(audio_path),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
     if res.returncode != 0:
         return {}
     data = json.loads(res.stdout or "{}")
@@ -339,7 +403,16 @@ def _measure_lufs(audio_path: Path, ffmpeg_bin: str) -> str:
         "null",
         "-",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
     for line in reversed(res.stderr.splitlines()):
         stripped = line.strip()
         if stripped.startswith("I:") and "LUFS" in stripped:
@@ -382,7 +455,16 @@ def _probe_file_report(ffprobe_bin: str, file_path: str, label: str) -> list[str
         "-of", "json",
         file_path,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
     if proc.returncode != 0 or not proc.stdout.strip():
         return [f"--- {label} ---", f"Файл: {Path(file_path).name}", "ffprobe: N/A"]
 
@@ -441,7 +523,16 @@ def _extract_dur_float(ffprobe_bin: str, file_path: str) -> float | None:
         "-of", "json",
         file_path,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+        check=False,
+        creationflags=_SUBPROCESS_FLAGS,
+    )
     if proc.returncode != 0 or not proc.stdout.strip():
         return None
     dur = (json.loads(proc.stdout).get("format") or {}).get("duration")
@@ -733,7 +824,12 @@ class DownmixApp(tk.Tk):
         bins = check_binaries()
         missing = [k for k, v in bins.items() if v is None]
         if missing:
-            self._log(f"[ERROR] Missing required binaries: {', '.join(missing)}")
+            msg = format_missing_binaries_message(missing)
+            self._log(f"[ERROR] {msg.replace(chr(10), ' ')}")
+            try:
+                messagebox.showerror("Missing Binaries", msg, parent=self)
+            except tk.TclError:
+                pass
             return None
         return {"ffmpeg": str(bins["ffmpeg"]), "ffprobe": str(bins["ffprobe"])}
 
@@ -799,15 +895,16 @@ class DownmixApp(tk.Tk):
             self._set_busy(False)
 
     def _notify_done_with_report(self) -> None:
-        ffprobe_bin = "ffprobe"
-        for candidate in (
-            Path("bin/ffprobe.exe"),
-            Path("dist/ffprobe.exe"),
-            Path("downmix_51_20/bin/ffprobe.exe"),
-        ):
-            if candidate.exists():
-                ffprobe_bin = str(candidate)
-                break
+        bins = check_binaries()
+        ffprobe_bin = bins.get("ffprobe")
+        if not ffprobe_bin:
+            msg = format_missing_binaries_message(["ffprobe"])
+            self._log(f"[ERROR] {msg.replace(chr(10), ' ')}")
+            try:
+                messagebox.showerror("Missing Binaries", msg, parent=self)
+            except tk.TclError:
+                pass
+            return
         _show_downmix_done_popup(
             self,
             ffprobe_bin,
